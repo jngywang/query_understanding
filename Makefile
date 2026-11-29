@@ -1,0 +1,55 @@
+# End-to-end pipeline. Local: make up infra seed sft-data ; g5: make train-teacher merge-teacher generate distill-data train-student
+QU_ENV ?= local
+export QU_ENV
+
+.PHONY: install install-train up down infra infra-down seed sft-data train-teacher merge-teacher \
+        generate distill-data train-student eval-student serve test lint
+
+install:            ## local python CPU environment
+	pip install -e ".[serve,dev]"
+
+install-train:      ## g5 GPU environment
+	pip install -e ".[train,serve,dev]"
+
+up:                 ## start dynamodb-local / redis / opensearch
+	docker compose up -d
+down:
+	docker compose down
+
+infra:              ## IaC: create tables / kNN index (idempotent)
+	qu infra up
+infra-down:
+	qu infra down
+
+seed:               ## load sample CVR + taxonomy
+	qu ingest cvr data/sample/cvr_logs.jsonl
+	qu ingest taxonomy data/sample/taxonomy.jsonl
+
+sft-data:           ## gold labels -> teacher SFT data
+	qu data sft --task1 data/sample/task1_gold.jsonl --task2 data/sample/task2_gold.jsonl --out-dir data/sft
+
+# ---------------- Everything below runs on g5 ----------------
+train-teacher:
+	accelerate launch -m qu.cli train sft --config configs/sft_teacher_8b.yaml
+merge-teacher:
+	qu train merge meta-llama/Meta-Llama-3-8B-Instruct outputs/teacher-8b-sft/final outputs/teacher-8b-sft/merged
+
+generate:           ## teacher batch generation -> DynamoDB cache + distillation raw data
+	qu generate data/sample/queries.jsonl --out data/distill/teacher_outputs.jsonl
+
+distill-data:
+	qu data distill --teacher-out data/distill/teacher_outputs.jsonl --out-dir data/distill
+
+train-student:
+	accelerate launch -m qu.cli train distill --config configs/distill_student.yaml
+
+eval-student:
+	qu eval outputs/student-1.5b-distill/final data/distill/eval.jsonl
+
+serve:
+	qu serve
+
+test:
+	pytest -q
+lint:
+	ruff check src tests

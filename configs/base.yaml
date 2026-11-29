@@ -1,0 +1,49 @@
+# Shared config. Environment differences live in configs/{local,aws}.yaml, selected via QU_ENV; the latter overrides the former.
+# Any field can also be overridden by env var: QU__STORAGE__REDIS_URL=redis://... (double underscore = nesting)
+
+env: base
+
+storage:
+  table_prefix: "qu-local-"
+  dynamodb_endpoint: null          # null = default AWS endpoint
+  aws_region: us-east-1
+  redis_url: "redis://localhost:6379/0"
+  redis_ttl_seconds: 86400
+  opensearch_url: "http://localhost:9200"
+  taxonomy_index: "qu_taxonomy"
+
+embedding:
+  model_name: "BAAI/bge-small-en-v1.5"   # small model locally; production can switch to bge-base / e5 / an internal model
+  dim: 384
+  query_instruction: "Represent this job search query for retrieving similar job titles: "
+  device: "cpu"
+  batch_size: 64
+
+retrieval:
+  top_cvr_k: 5
+  taxonomy_k: 8
+  min_cvr: 0.0                     # TODO(business): CVR filter threshold
+
+labels: [title, location, salary, others]
+
+prompts:
+  dir: "configs/prompts"
+  task1_template: "task1_segment.j2"
+  task2_template: "task2_expand.j2"
+  system_template: "system.j2"
+
+teacher:
+  base_model: "meta-llama/Meta-Llama-3-8B-Instruct"
+  model_path: "outputs/teacher-8b-sft/merged"
+  model_version: "teacher-8b-v1"
+
+student:
+  model_path: "outputs/student-1.5b-distill/merged"
+  model_version: "student-1.5b-v1"
+  backend: "hf"                    # hf | vllm
+  use_cvr_context: false           # on a production cache miss, only query OpenSearch
+
+serving:
+  cache_model_version: "teacher-8b-v1"
+  max_new_tokens: 256
+  temperature: 0.0

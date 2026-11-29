@@ -1,0 +1,56 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "qu"
+version = "0.1.0"
+description = "Query understanding for search: segmentation/labeling + title expansion, teacher SFT -> cache -> distillation -> serving"
+requires-python = ">=3.10,<3.15"
+dependencies = [
+  "pydantic>=2.7",
+  "pyyaml>=6.0",
+  "jinja2>=3.1",
+  "typer>=0.12",
+  "boto3>=1.34",
+  "redis>=5.0",
+  "opensearch-py>=2.6",
+  "orjson>=3.10",
+  "tqdm>=4.66",
+]
+
+[project.optional-dependencies]
+# Local CPU: embedding + API
+serve = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "sentence-transformers>=3.0",
+  "transformers>=4.44",
+  "torch>=2.3",
+]
+# GPU (g5): training + batch generation
+train = [
+  "transformers>=4.44",
+  "trl>=0.11",
+  "peft>=0.12",
+  "accelerate>=0.33",
+  "datasets>=2.20",
+  "bitsandbytes>=0.43",
+  "vllm>=0.6",
+  "sentence-transformers>=3.0",
+]
+dev = ["pytest>=8", "ruff>=0.6", "moto[dynamodb]>=5.0", "fakeredis>=2.23"]
+
+[project.scripts]
+qu = "qu.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/qu"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"

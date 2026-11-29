@@ -218,3 +218,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ---- project ----
+outputs/
+data/raw/
+data/sft/
+data/distill/
+*.safetensors
+.terraform/
+*.tfstate*

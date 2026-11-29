@@ -1,0 +1,42 @@
+# Local dependency services. `make up` starts them; `make infra` creates tables/indices from infra/schemas (idempotent).
+# The same compose file also works on EC2 g5, or swap in managed DynamoDB / OpenSearch (see infra/terraform).
+services:
+  dynamodb:
+    image: amazon/dynamodb-local:2.5.2
+    command: "-jar DynamoDBLocal.jar -sharedDb -dbPath /data"
+    ports: ["8000:8000"]
+    volumes: ["dynamodb-data:/data"]
+    user: root
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "1gb", "--maxmemory-policy", "allkeys-lru"] #appendonly so AOF (Append Only File) persistence to record all operations, maxmemory is 1gb for caching data, and maxmemory-policy is LRU (Least Recently Used) vs. LFU (Least Frequently Used).
+    ports: ["6379:6379"]
+    volumes: ["redis-data:/data"]
+
+  opensearch:
+    image: opensearchproject/opensearch:2.17.1
+    environment:
+      - discovery.type=single-node
+      - DISABLE_SECURITY_PLUGIN=true          # security plugin disabled locally; production uses a managed domain + IAM
+      - OPENSEARCH_JAVA_OPTS=-Xms1g -Xmx1g    # heap start=max so no resizing delay; only used by selected buckets in IVF list or HNSW mmap and page cache in ANN, computing, mapping, sharding
+      - bootstrap.memory_lock=true            # lock memory to prevent swapping to disk
+    ulimits:
+      memlock: { soft: -1, hard: -1 }         # no limit on memory lock
+      nofile: { soft: 65536, hard: 65536 }    # num of file 65535 >> default 1024
+    ports: ["9200:9200"]
+    volumes: ["opensearch-data:/usr/share/opensearch/data"]
+
+  opensearch-dashboards:
+    image: opensearchproject/opensearch-dashboards:2.17.1
+    environment:
+      - OPENSEARCH_HOSTS=["http://opensearch:9200"]
+      - DISABLE_SECURITY_DASHBOARDS_PLUGIN=true
+    ports: ["5601:5601"]
+    depends_on: [opensearch]
+    profiles: ["dashboards"]   # optional: docker compose --profile dashboards up
+
+volumes:
+  dynamodb-data:
+  redis-data:
+  opensearch-data:

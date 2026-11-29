@@ -1,0 +1,35 @@
+# 8B teacher SFT (runs on g5). The two tasks go in separate batches: TaskHomogeneousBatchSampler ensures each batch holds a single task.
+base_model: "meta-llama/Meta-Llama-3-8B-Instruct"
+train_file: "data/sft/train.jsonl"
+eval_file: "data/sft/eval.jsonl"
+output_dir: "outputs/teacher-8b-sft"
+
+task_mixing:
+  homogeneous_batches: true
+  unit: step          # micro = each micro-batch is single-task; step = each optimizer step (whole grad-accum window) is single-task
+  task_weights: { task1: 1.0, task2: 1.0 }   # sampling weights (batch level)
+
+lora:
+  enabled: true
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+quantization:
+  load_in_4bit: true      # QLoRA recommended on g5.2xlarge (A10G 24GB); can be turned off on g5.12xlarge
+
+train:
+  max_seq_length: 1024
+  per_device_train_batch_size: 8
+  gradient_accumulation_steps: 4
+  learning_rate: 2.0e-4
+  num_train_epochs: 3
+  warmup_ratio: 0.03
+  lr_scheduler_type: cosine
+  bf16: true
+  gradient_checkpointing: true
+  logging_steps: 10
+  eval_steps: 200
+  save_steps: 200
+  completion_only_loss: true   # compute loss only on the assistant part
+  seed: 42

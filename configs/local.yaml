@@ -1,0 +1,6 @@
+env: local
+storage:
+  table_prefix: "qu-local-"
+  dynamodb_endpoint: "http://localhost:8000"
+student:
+  backend: "hf"

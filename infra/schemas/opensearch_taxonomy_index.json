@@ -1,0 +1,29 @@
+{
+  "settings": {
+    "index": {
+      "knn": true,
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    }
+  },
+  "mappings": {
+    "properties": {
+      "title_id":  { "type": "keyword" },
+      "title":     { "type": "keyword" },
+      "aliases":   { "type": "keyword" },
+      "parent_id": { "type": "keyword" },
+      "level":     { "type": "integer" },
+      "category":  { "type": "keyword" },
+      "embedding": {
+        "type": "knn_vector",
+        "dimension": "${EMBEDDING_DIM}",
+        "method": {
+          "name": "hnsw",
+          "space_type": "cosinesimil",
+          "engine": "lucene",
+          "parameters": { "ef_construction": 128, "m": 16 }
+        }
+      }
+    }
+  }
+}

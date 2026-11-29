@@ -1,0 +1,12 @@
+env: aws
+storage:
+  table_prefix: "qu-prod-"
+  dynamodb_endpoint: null          # real DynamoDB (the g5 instance uses its IAM role)
+  # Managed Amazon OpenSearch Service: paste `terraform output opensearch_url` here after the first apply
+  # (stable for the domain's lifetime), or override with QU__STORAGE__OPENSEARCH_URL.
+  opensearch_url: "https://REPLACE-WITH-terraform-output-opensearch_url"
+  opensearch_aws_auth: true
+embedding:
+  device: "cuda"
+student:
+  backend: "vllm"
