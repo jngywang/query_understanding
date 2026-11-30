@@ -49,19 +49,18 @@ def ingest_taxonomy(path: str):
 
 # ---------- 3. data ----------
 @data_app.command("sft")
-def data_sft(task1: str = typer.Option(None), task2: str = typer.Option(None), out_dir: str = "data/sft",
-             eval_ratio: float = 0.05):
-    """gold labels + context -> teacher SFT jsonl"""
+def data_sft(gold: str = "data/sample/gold.jsonl", out_dir: str = "data/sft", eval_ratio: float = 0.05):
+    """gold prompt/completion + context -> teacher SFT jsonl (train / eval / eval_no_cvr)"""
     from qu.data import build_sft
-    typer.echo(build_sft.run(get_settings(), task1, task2, out_dir, eval_ratio))
+    typer.echo(build_sft.run(get_settings(), gold, out_dir, eval_ratio))
 
 
 @data_app.command("distill")
 def data_distill(teacher_out: str = "data/distill/teacher_outputs.jsonl", out_dir: str = "data/distill",
-                 cvr_drop_prob: float = 0.7):
-    """teacher outputs -> student distillation jsonl"""
+                 cvr_drop_prob: float = 0.7, exclude: str = "data/sft/eval.jsonl"):
+    """teacher outputs -> student distillation jsonl (skips queries in the gold eval set)"""
     from qu.data import build_distill
-    typer.echo(build_distill.run(get_settings(), teacher_out, out_dir, cvr_drop_prob))
+    typer.echo(build_distill.run(get_settings(), teacher_out, out_dir, cvr_drop_prob, exclude_path=exclude))
 
 
 # ---------- 4. train ----------
@@ -94,42 +93,33 @@ def generate(queries: str, out: str = "data/distill/teacher_outputs.jsonl", batc
 
 # ---------- 6. eval ----------
 @app.command("eval")
-def evaluate(model_path: str, eval_file: str, backend: str = "vllm"):
+def evaluate(model_path: str, eval_file: str, backend: str = "vllm", guardrail: bool = True):
+    """Compare a model's output with gold (teacher: data/sft/eval.jsonl, student: data/sft/eval_no_cvr.jsonl); raw + guarded metrics"""
     from qu.eval import evaluate as m
-    typer.echo(json.dumps(m.run(model_path, eval_file, backend), indent=2))
+    typer.echo(json.dumps(m.run(model_path, eval_file, backend, guardrail=guardrail), indent=2))
 
 
-# ---------- 7. serving ----------
+# ---------- 7. inference ----------
 @app.command("query")
-def query(q: str, no_model: bool = False, solr: bool = False):
-    """Debug a single query: cache -> student"""
+def query(q: str, no_model: bool = False):
+    """normalize -> cache -> (miss) context + student + guardrail; prints the result JSON"""
     from qu.inference.service import QUService
-    from qu.inference.solr import to_solr_params
     r = QUService(get_settings(), load_model=not no_model).understand(q)
     out = r.model_dump(mode="json")
-    if solr:
-        out["solr"] = to_solr_params(r)
     typer.echo(json.dumps(out, indent=2, ensure_ascii=False))
 
 
 @app.command("context")
 def context(q: str, no_cvr: bool = False):
-    """Debug context retrieval (CVR + taxonomy kNN) and the rendered prompts"""
+    """Debug context retrieval (CVR + taxonomy kNN) and the rendered prompt"""
     from qu.context import ContextRetriever
     from qu.prompts import PromptBuilder
-    from qu.schemas import TaskName
     s = get_settings()
     ctx = ContextRetriever(s, use_cvr=not no_cvr).get(q)
-    b = PromptBuilder(s)
     typer.echo(ctx.model_dump_json(indent=2))
-    for t in TaskName:
-        typer.echo(f"\n===== {t.value} =====\n{b.user_prompt(t, ctx)}")
+    for m in PromptBuilder(s).prompt(ctx):
+        typer.echo(f"\n===== {m.role} =====\n{m.content}")
 
-
-@app.command("serve")
-def serve(host: str = "0.0.0.0", port: int = 8080):
-    import uvicorn
-    uvicorn.run("qu.api.app:app", host=host, port=port)
 
 
 if __name__ == "__main__":

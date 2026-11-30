@@ -1,30 +1,34 @@
-"""Human/seed labels -> teacher SFT data (chat jsonl, with a task field for per-task batch sampling).
+"""Gold labels -> teacher SFT data (prompt / completion jsonl).
 
-Input (gold labels; source is up to you: human labeling / strong-LLM pre-labeling + human review):
-  task1: {"query": "senoir java developr nyc 150k",
-          "corrected_query": "senior java developer nyc 150k",
-          "segments": [{"text": "senior java developer", "label": "title"},
-                       {"text": "nyc", "label": "location"},
-                       {"text": "150k", "label": "salary"}]}
-  task2: {"query": "senoir java developr", "expanded_titles": [{"title": "Java Engineer", "source": "taxonomy"}]}
+Input, one gold example per line (source is up to you: human labeling / strong-LLM pre-labeling + human review):
+  {"prompt": [{"role": "user", "content": "nurse job $50/h; Atlanta, GA"}],
+   "completion": [{"role": "assistant", "content": "title(\\"nurse\\");\\ntitle_expansion([...]);\\n..."}]}
+The user content is the raw query. The location may come after a ";" or be written inside the query
+(e.g. "data scientist seattle"); include both kinds in the gold set so the model doesn't rely on the ";".
 
-Flow: fetch context once per query (CVR + taxonomy) -> render one example per task.
-Both examples of the same query always land in the same split, preventing eval leakage.
+Flow: fetch context once per query (CVR + taxonomy) -> render system + user prompt (context + query) -> keep the gold completion.
+Outputs:
+  train.jsonl          teacher SFT train split
+  eval.jsonl           gold eval split with full context (teacher eval)
+  eval_no_cvr.jsonl    same gold eval split, CVR removed = production cache-miss input (student eval)
+Split by query_norm hash, so the same query never lands in both train and eval.
 """
 
 from __future__ import annotations
 
 import hashlib
+import logging
 import random
-
-import orjson
 
 from qu.common.io import batched, read_jsonl, write_jsonl
 from qu.common.normalize import normalize_query
 from qu.config import Settings
 from qu.context import ContextRetriever
+from qu.output.parser import parse_output
 from qu.prompts import PromptBuilder
-from qu.schemas import QueryContext, SFTExample, Task1Output, Task2Output, TaskName
+from qu.schemas import ChatMessage, QueryContext, QUOutput, SFTExample
+
+log = logging.getLogger(__name__)
 
 
 def _split(qn: str, eval_ratio: float) -> str:
@@ -32,42 +36,42 @@ def _split(qn: str, eval_ratio: float) -> str:
     return "eval" if h < eval_ratio * 10_000 else "train"
 
 
-def _answer(obj) -> str:
-    return orjson.dumps(obj.model_dump(mode="json")).decode()
+def make_example(builder: PromptBuilder, ctx: QueryContext, completion: str, meta: dict | None = None) -> SFTExample:
+    return SFTExample(id=ctx.query_norm, prompt=builder.prompt(ctx),
+                      completion=[ChatMessage(role="assistant", content=completion)],
+                      meta={"query_norm": ctx.query_norm, **(meta or {})})
 
 
-def make_examples(builder: PromptBuilder, ctx: QueryContext, t1: Task1Output | None, t2: Task2Output | None,
-                  meta: dict | None = None) -> list[SFTExample]:
-    out = []
-    if t1 is not None:
-        out.append(SFTExample(id=f"{ctx.query_norm}#task1", task=TaskName.TASK1,
-                              messages=builder.messages(TaskName.TASK1, ctx, _answer(t1)), meta=meta or {}))
-    if t2 is not None:
-        out.append(SFTExample(id=f"{ctx.query_norm}#task2", task=TaskName.TASK2,
-                              messages=builder.messages(TaskName.TASK2, ctx, _answer(t2)), meta=meta or {}))
-    return out
-
-
-def run(s: Settings, task1_path: str | None, task2_path: str | None, out_dir: str,
-        eval_ratio: float = 0.05, seed: int = 42) -> dict[str, int]:
-    gold: dict[str, dict] = {}
-    for task, path, cls in (("task1", task1_path, Task1Output), ("task2", task2_path, Task2Output)):
-        if not path:
+def _read_gold(path: str) -> list[tuple[str, str]]:
+    gold, seen = [], set()
+    for row in read_jsonl(path):
+        query = next(m["content"] for m in row["prompt"] if m["role"] == "user").strip()
+        completion = row["completion"][-1]["content"].strip()
+        if completion and parse_output(completion) == QUOutput():
+            log.warning("gold completion does not parse, skipped: %r", query)
             continue
-        for row in read_jsonl(path):
-            qn = normalize_query(row["query"])
-            g = gold.setdefault(qn, {"query": row["query"]})
-            g[task] = cls.model_validate({k: v for k, v in row.items() if k != "query"})
+        qn = normalize_query(query)
+        if qn in seen:
+            continue
+        seen.add(qn)
+        gold.append((query, completion))
+    return gold
 
+
+def run(s: Settings, gold_path: str, out_dir: str, eval_ratio: float = 0.05, seed: int = 42) -> dict[str, int]:
+    gold = _read_gold(gold_path)
     retriever = ContextRetriever(s, use_cvr=True)
     builder = PromptBuilder(s)
-    splits: dict[str, list[dict]] = {"train": [], "eval": []}
-    for chunk in batched(list(gold.items()), 256):
-        ctxs = retriever.get_batch([g["query"] for _, g in chunk])
-        for (qn, g), ctx in zip(chunk, ctxs):
-            exs = make_examples(builder, ctx, g.get("task1"), g.get("task2"),
-                                meta={"has_cvr": bool(ctx.cvr_titles)})
-            splits[_split(qn, eval_ratio)].extend(e.model_dump(mode="json") for e in exs)
+    splits: dict[str, list[dict]] = {"train": [], "eval": [], "eval_no_cvr": []}
+    for chunk in batched(gold, 256):
+        ctxs = retriever.get_batch([q for q, _ in chunk])
+        for (_, completion), ctx in zip(chunk, ctxs):
+            split = _split(ctx.query_norm, eval_ratio)
+            ex = make_example(builder, ctx, completion, meta={"has_cvr": bool(ctx.cvr_titles)})
+            splits[split].append(ex.model_dump(mode="json"))
+            if split == "eval":
+                ex = make_example(builder, ctx.without_cvr(), completion, meta={"has_cvr": False})
+                splits["eval_no_cvr"].append(ex.model_dump(mode="json"))
 
     rnd = random.Random(seed)
     counts = {}

@@ -1,29 +1,25 @@
-"""context -> prompts for both tasks -> model -> parse. Shared by teacher batch generation and student online inference.
+"""context -> prompt -> model -> parse -> guardrail. Shared by teacher batch generation and student online inference.
 
-Note: at inference the two task prompts go in the same generation batch (shared context, concurrent);
-"separate batches per task" applies only to SFT training (see training/sampler.py).
+One prompt per query: the model writes title(), then that title's title_expansion(), then salary()/location(),
+so the expansion is generated already conditioned on the title segment.
 """
 
 from __future__ import annotations
 
 from qu.inference.model_runner import ModelRunner
-from qu.inference.parser import parse_task1, parse_task2
+from qu.output.guardrail import Guardrail
+from qu.output.parser import parse_output
 from qu.prompts import PromptBuilder
-from qu.schemas import QueryContext, QUResult, TaskName
+from qu.schemas import QueryContext, QUResult
 
 
-def run_contexts(runner: ModelRunner, builder: PromptBuilder, ctxs: list[QueryContext],
-                 model_version: str) -> tuple[list[QUResult], list[tuple[str, str]]]:
-    """Returns (structured results, raw outputs [(task1_raw, task2_raw)])."""
-    batch = []
-    for c in ctxs:
-        batch.append(builder.messages(TaskName.TASK1, c))
-        batch.append(builder.messages(TaskName.TASK2, c))
-    raw = runner.generate(batch)
-    results, raws = [], []
-    for i, c in enumerate(ctxs):
-        r1, r2 = raw[2 * i], raw[2 * i + 1]
-        results.append(QUResult(query=c.query, query_norm=c.query_norm, task1=parse_task1(r1, c),
-                                task2=parse_task2(r2, c), model_version=model_version, source="model"))
-        raws.append((r1, r2))
+def run_contexts(runner: ModelRunner, builder: PromptBuilder, ctxs: list[QueryContext], model_version: str,
+                 guardrail: Guardrail | None = None) -> tuple[list[QUResult], list[str]]:
+    """Returns (structured results after guardrail, raw model outputs)."""
+    raws = runner.generate([builder.prompt(c) for c in ctxs])
+    outs = [parse_output(r) for r in raws]
+    if guardrail is not None:
+        outs = guardrail.apply(outs)
+    results = [QUResult(query=c.query, query_norm=c.query_norm, output=o, model_version=model_version, source="model")
+               for c, o in zip(ctxs, outs)]
     return results, raws

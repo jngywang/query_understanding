@@ -1,4 +1,4 @@
-"""chat jsonl -> token ids; loss is computed only on the assistant answer."""
+"""prompt / completion jsonl -> token ids; loss is computed only on the completion."""
 
 from __future__ import annotations
 
@@ -8,15 +8,15 @@ import torch
 
 
 def tokenize_example(ex: dict, tok, max_len: int) -> dict:
-    msgs = ex["messages"]
-    prompt = tok.apply_chat_template(msgs[:-1], tokenize=False, add_generation_prompt=True)
+    msgs = ex["prompt"] + ex["completion"]
+    prompt = tok.apply_chat_template(ex["prompt"], tokenize=False, add_generation_prompt=True)
     full = tok.apply_chat_template(msgs, tokenize=False)
     p_ids = tok(prompt, add_special_tokens=False)["input_ids"]
     f_ids = tok(full, add_special_tokens=False)["input_ids"]
     assert f_ids[: len(p_ids)] == p_ids, "chat template prompt is not a prefix of full conversation"
     labels = [-100] * len(p_ids) + f_ids[len(p_ids):]
     f_ids, labels = f_ids[:max_len], labels[:max_len]
-    return {"input_ids": f_ids, "labels": labels, "task": ex["task"]}
+    return {"input_ids": f_ids, "labels": labels}
 
 
 @dataclass

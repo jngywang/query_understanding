@@ -14,36 +14,6 @@ from qu.config import load_yaml
 log = logging.getLogger(__name__)
 
 
-def _build_trainer_cls():
-    from torch.utils.data import DataLoader
-    from transformers import Trainer
-
-    from qu.training.sampler import TaskHomogeneousBatchSampler
-
-    class TaskBatchTrainer(Trainer):
-        def __init__(self, *a, task_batching: dict | None = None, **kw):
-            super().__init__(*a, **kw)
-            self.task_batching = task_batching or {}
-
-        def get_train_dataloader(self) -> DataLoader:
-            if not self.task_batching.get("homogeneous_batches", True):
-                return super().get_train_dataloader()
-            ds = self.train_dataset
-            sampler = TaskHomogeneousBatchSampler(
-                tasks=ds["task"],
-                batch_size=self.args.per_device_train_batch_size,
-                grad_accum=self.args.gradient_accumulation_steps,
-                unit=self.task_batching.get("unit", "micro"),
-                task_weights=self.task_batching.get("task_weights"),
-                seed=self.args.seed,
-            )
-            dl = DataLoader(ds.remove_columns(["task"]), batch_sampler=sampler, collate_fn=self.data_collator,
-                            num_workers=self.args.dataloader_num_workers, pin_memory=True)
-            return self.accelerator.prepare(dl)
-
-    return TaskBatchTrainer
-
-
 def _load_model(cfg: dict, model_name: str):
     import torch
     from transformers import AutoModelForCausalLM, BitsAndBytesConfig
@@ -71,7 +41,7 @@ def _load_model(cfg: dict, model_name: str):
 
 def train(config_path: str, model_key: str = "base_model") -> str:
     from datasets import load_dataset
-    from transformers import AutoTokenizer, TrainingArguments
+    from transformers import AutoTokenizer, Trainer, TrainingArguments
 
     from qu.training.dataset import PadCollator, tokenize_example
 
@@ -85,7 +55,7 @@ def train(config_path: str, model_key: str = "base_model") -> str:
 
     raw = load_dataset("json", data_files={"train": cfg["train_file"], "eval": cfg["eval_file"]})
     ds = raw.map(lambda ex: tokenize_example(ex, tok, tcfg["max_seq_length"]),
-                 remove_columns=[c for c in raw["train"].column_names if c != "task"], num_proc=4)
+                 remove_columns=raw["train"].column_names, num_proc=4)
 
     args = TrainingArguments(
         output_dir=cfg["output_dir"],
@@ -107,14 +77,12 @@ def train(config_path: str, model_key: str = "base_model") -> str:
         remove_unused_columns=False,
         report_to=["tensorboard"],
     )
-    Trainer = _build_trainer_cls()
     trainer = Trainer(
         model=_load_model(cfg, model_name),
         args=args,
         train_dataset=ds["train"],
-        eval_dataset=ds["eval"].remove_columns(["task"]),
+        eval_dataset=ds["eval"],
         data_collator=PadCollator(tok.pad_token_id),
-        task_batching=cfg.get("task_mixing", {}),
     )
     trainer.train()
     trainer.save_model(f"{cfg['output_dir']}/final")

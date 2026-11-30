@@ -14,10 +14,6 @@ mode: sequence
 context_dropout:
   cvr_drop_prob: 0.7
 
-task_mixing:
-  homogeneous_batches: true
-  unit: micro
-
 lora:
   enabled: false   # small models can be fully fine-tuned
 

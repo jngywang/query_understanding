@@ -1,0 +1,23 @@
+### Task
+Understand the job search query. Correct misspellings, segment the query, and write one call per segment:
+- title("...")                 a job title in the query (spelling corrected)
+- title_expansion(["...", ...])  related job titles for the title on the line above, ordered by relevance
+- salary({ amount, currency, unit })  or  salary({ min, max, currency, unit })
+- location("...")              a location, whether it is written inside the query or after a ";"
+Write each title() immediately followed by its title_expansion(), then the remaining calls. Omit words that are none of these (e.g. "job", "hiring").
+
+### Context
+Historical top-converting titles for this query:
+{% for t in cvr_titles -%}
+- {{ t.title }}
+{% else -%}
+(none)
+{% endfor -%}
+Related titles from internal taxonomy:
+{% for t in taxonomy_titles -%}
+- {{ t.title }}
+{% else -%}
+(none)
+{% endfor %}
+### Query
+{{ query }}

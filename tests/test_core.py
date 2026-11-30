@@ -2,11 +2,19 @@
 
 import pytest
 
+from qu.common.io import read_jsonl
 from qu.common.normalize import normalize_query
-from qu.config import get_settings
-from qu.inference.parser import parse_task1, parse_task2
+from qu.config import GuardrailCfg, get_settings
+from qu.eval.metrics import qu_metrics
+from qu.output.guardrail import Guardrail
+from qu.output.parser import parse_output, to_ts
 from qu.prompts import PromptBuilder
-from qu.schemas import CvrTitle, Label, QueryContext, Task1Output, TaskName, TaxonomyTitle
+from qu.schemas import CvrTitle, QueryContext, QUOutput, TaxonomyTitle
+
+EXAMPLE = ('title("nurse");\n'
+           'title_expansion(["registered nurse","licensed practical nurse"]);\n'
+           'salary({ amount: 50, currency: "USD", unit: "hour" });\n'
+           'location("Atlanta, GA");')
 
 
 @pytest.fixture
@@ -23,43 +31,64 @@ def test_normalize():
     assert normalize_query("  Senior  C++ Developer!! ") == "senior c++ developer"
 
 
-def test_prompt_renders_both_tasks(ctx):
+def test_prompt_has_context_and_query(ctx):
     b = PromptBuilder(get_settings())
-    for t in TaskName:
-        p = b.user_prompt(t, ctx)
-        assert "Java Developer" in p and "Backend Engineer" in p and ctx.query in p
-    assert "(none)" in b.user_prompt(TaskName.TASK2, ctx.without_cvr())
+    msgs = b.prompt(ctx)
+    assert [m.role for m in msgs] == ["system", "user"]
+    p = msgs[1].content
+    assert "Java Developer" in p and "Backend Engineer" in p and ctx.query in p
+    assert "(none)" in b.user_prompt(ctx.without_cvr())
 
 
-def test_parse_task1_ok_and_fallback(ctx):
-    raw = ('{"corrected_query": "senior java developer nyc", "segments": ['
-           '{"text": "senior java developer", "label": "title"}, {"text": "nyc", "label": "location"}]}')
-    out = parse_task1(raw, ctx)
-    assert out.segments[1].label == Label.LOCATION
-    bad = parse_task1("garbage", ctx)
-    assert bad.segments[0].label == Label.OTHERS
+def test_parse_example():
+    o = parse_output(EXAMPLE)
+    assert o.titles[0].title == "nurse"
+    assert o.titles[0].expansions == ["registered nurse", "licensed practical nurse"]
+    assert o.salary[0].amount == 50 and o.salary[0].unit == "hour"
+    assert o.location == ["Atlanta, GA"]
 
 
-def test_task1_segments_must_cover():
-    with pytest.raises(ValueError):
-        Task1Output.model_validate({"corrected_query": "a b", "segments": [{"text": "a", "label": "title"}]})
+def test_parse_multi_title_and_garbage():
+    o = parse_output('title("a");\ntitle_expansion(["x"]);\ntitle("b");\ntitle_expansion(["y", "b"]);\n'
+                     'salary({ min: 1, max: 2, });\nlocation(broken;\nfoo("z");')
+    assert [(t.title, t.expansions) for t in o.titles] == [("a", ["x"]), ("b", ["y"])]  # self-expansion dropped
+    assert o.salary[0].min == 1 and o.salary[0].max == 2
+    assert o.location == []
+    assert parse_output("garbage") == QUOutput()
 
 
-def test_parse_task2_filters_hallucination(ctx):
-    raw = ('{"expanded_titles": [{"title": "Java Developer", "source": "taxonomy"},'
-           '{"title": "Backend Engineer", "source": "taxonomy"}, {"title": "Astronaut", "source": "taxonomy"}]}')
-    out = parse_task2(raw, ctx)
-    assert [(t.title, t.source) for t in out.expanded_titles] == [
-        ("Java Developer", "cvr"), ("Backend Engineer", "taxonomy")]
+def test_ts_roundtrip():
+    o = parse_output(EXAMPLE)
+    assert parse_output(to_ts(o)) == o
 
 
-def test_task_homogeneous_sampler():
-    pytest.importorskip("torch")
-    from qu.training.sampler import TaskHomogeneousBatchSampler
+def test_sample_gold_parses():
+    for row in read_jsonl("data/sample/gold.jsonl"):
+        assert parse_output(row["completion"][0]["content"]).titles
 
-    tasks = ["task1"] * 10 + ["task2"] * 7
-    s = TaskHomogeneousBatchSampler(tasks, batch_size=3, grad_accum=2, unit="step")
-    batches = list(s)
-    assert sorted(i for b in batches for i in b) == list(range(17))
-    for b in batches:
-        assert len({tasks[i] for i in b}) == 1
+
+_VEC = {"nurse": [1.0, 0.0], "registered nurse": [0.9, 0.436], "astronaut": [0.0, 1.0]}
+
+
+class _FakeEncoder:
+    def encode_docs(self, texts):
+        return [_VEC[t] for t in texts]
+
+
+def test_guardrail_filters_low_similarity():
+    o = parse_output('title("nurse");\ntitle_expansion(["registered nurse", "astronaut"]);')
+    [g] = Guardrail(GuardrailCfg(threshold=0.75), _FakeEncoder()).apply([o])
+    assert g.titles[0].expansions == ["registered nurse"]
+    assert o.titles[0].expansions == ["registered nurse", "astronaut"]  # input untouched
+    [off] = Guardrail(GuardrailCfg(enabled=False), _FakeEncoder()).apply([o])
+    assert off.titles[0].expansions == ["registered nurse", "astronaut"]
+
+
+def test_metrics():
+    gold = parse_output(EXAMPLE)
+    pred = parse_output('title("nurse");\ntitle_expansion(["registered nurse"]);\nlocation("Atlanta, GA");')
+    m = qu_metrics([pred], [gold])
+    assert m["title"]["f1"] == 1.0 and m["location"]["f1"] == 1.0
+    assert m["title_expansion"]["p"] == 1.0 and m["title_expansion"]["r"] == 0.5
+    assert m["salary"]["r"] == 0.0 and m["exact_match"] == 0.0
+    assert qu_metrics([gold], [gold])["exact_match"] == 1.0

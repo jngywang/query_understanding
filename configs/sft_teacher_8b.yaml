@@ -1,13 +1,8 @@
-# 8B teacher SFT (runs on g5). The two tasks go in separate batches: TaskHomogeneousBatchSampler ensures each batch holds a single task.
+# 8B teacher SFT (runs on g5). One prompt/completion per query; loss only on the completion.
 base_model: "meta-llama/Meta-Llama-3-8B-Instruct"
 train_file: "data/sft/train.jsonl"
 eval_file: "data/sft/eval.jsonl"
 output_dir: "outputs/teacher-8b-sft"
-
-task_mixing:
-  homogeneous_batches: true
-  unit: step          # micro = each micro-batch is single-task; step = each optimizer step (whole grad-accum window) is single-task
-  task_weights: { task1: 1.0, task2: 1.0 }   # sampling weights (batch level)
 
 lora:
   enabled: true

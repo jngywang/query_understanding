@@ -1,15 +1,15 @@
-# End-to-end pipeline. Local: make up infra seed sft-data ; g5: make train-teacher merge-teacher generate distill-data train-student
+# End-to-end pipeline. Local: make up infra seed sft-data ; g5: make train-teacher merge-teacher eval-teacher generate distill-data train-student eval-student
 QU_ENV ?= local
 export QU_ENV
 
 .PHONY: install install-train up down infra infra-down seed sft-data train-teacher merge-teacher \
-        generate distill-data train-student eval-student serve test lint
+        generate distill-data train-student eval-teacher eval-student test lint
 
 install:            ## local python CPU environment
-	pip install -e ".[serve,dev]"
+	pip install -e ".[infer,dev]"
 
 install-train:      ## g5 GPU environment
-	pip install -e ".[train,serve,dev]"
+	pip install -e ".[train,infer,dev]"
 
 up:                 ## start dynamodb-local / redis / opensearch
 	docker compose up -d
@@ -26,13 +26,15 @@ seed:               ## load sample CVR + taxonomy
 	qu ingest taxonomy data/sample/taxonomy.jsonl
 
 sft-data:           ## gold labels -> teacher SFT data
-	qu data sft --task1 data/sample/task1_gold.jsonl --task2 data/sample/task2_gold.jsonl --out-dir data/sft
+	qu data sft --gold data/sample/gold.jsonl --out-dir data/sft
 
 # ---------------- Everything below runs on g5 ----------------
 train-teacher:
 	accelerate launch -m qu.cli train sft --config configs/sft_teacher_8b.yaml
 merge-teacher:
 	qu train merge meta-llama/Meta-Llama-3-8B-Instruct outputs/teacher-8b-sft/final outputs/teacher-8b-sft/merged
+eval-teacher:       ## step 1: teacher vs gold (full context)
+	qu eval outputs/teacher-8b-sft/merged data/sft/eval.jsonl
 
 generate:           ## teacher batch generation -> DynamoDB cache + distillation raw data
 	qu generate data/sample/queries.jsonl --out data/distill/teacher_outputs.jsonl
@@ -43,11 +45,8 @@ distill-data:
 train-student:
 	accelerate launch -m qu.cli train distill --config configs/distill_student.yaml
 
-eval-student:
-	qu eval outputs/student-1.5b-distill/final data/distill/eval.jsonl
-
-serve:
-	qu serve
+eval-student:       ## step 2: student vs the same gold, CVR removed (production cache-miss input)
+	qu eval outputs/student-1.5b-distill/final data/sft/eval_no_cvr.jsonl
 
 test:
 	pytest -q

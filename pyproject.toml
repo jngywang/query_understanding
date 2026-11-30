@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "qu"
 version = "0.1.0"
-description = "Query understanding for search: segmentation/labeling + title expansion, teacher SFT -> cache -> distillation -> serving"
+description = "Query understanding for job search: one-pass TS-style output (segments + title expansion) + guardrail, teacher SFT -> cache -> distillation -> inference"
 requires-python = ">=3.10,<3.15"
 dependencies = [
   "pydantic>=2.7",
@@ -20,10 +20,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Local CPU: embedding + API
-serve = [
-  "fastapi>=0.115",
-  "uvicorn[standard]>=0.30",
+# Local CPU: embedding (retrieval + guardrail) + student inference
+infer = [
   "sentence-transformers>=3.0",
   "transformers>=4.44",
   "torch>=2.3",

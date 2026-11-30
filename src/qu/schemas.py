@@ -1,29 +1,17 @@
-"""Data structures shared across the system: context, outputs of both tasks, cache item, training examples.
+"""Data structures shared across the system: context, model output, cache item, training examples.
 
-The output format is the JSON the model generates, what the cache stores, and what the downstream Solr template consumes.
+The model generates TypeScript-style calls (see configs/prompts/qu.j2); parser.py turns them into QUOutput,
+which is what the cache stores and what QUService returns to downstream.
 """
 
 from __future__ import annotations
 
-from enum import Enum
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 
-class Label(str, Enum):
-    TITLE = "title"
-    LOCATION = "location"
-    SALARY = "salary"
-    OTHERS = "others"
-
-
-class TaskName(str, Enum):
-    TASK1 = "task1"   # misspell + segmentation + labeling
-    TASK2 = "task2"   # title expansion
-
-
-# ---------------- Context (fetched once per query, used by both task prompts) ----------------
+# ---------------- Context (fetched once per query: top CVR + taxonomy titles) ----------------
 class CvrTitle(BaseModel):
     title: str
     cvr: float
@@ -48,46 +36,37 @@ class QueryContext(BaseModel):
         return self.model_copy(update={"cvr_titles": []})
 
 
-# ---------------- Task 1 output ----------------
-class Segment(BaseModel):
-    text: str
-    label: Label
+# ---------------- Model output ----------------
+class TitleIntent(BaseModel):
+    title: str                                             # title segment from the query (spelling corrected)
+    expansions: list[str] = Field(default_factory=list)    # title_expansion written right after this title
 
 
-class Task1Output(BaseModel):
-    corrected_query: str
-    segments: list[Segment]
-
-    @model_validator(mode="after")
-    def _segments_cover_query(self):
-        # Loose check: segments concatenated in order should equal corrected_query (ignoring whitespace)
-        joined = "".join(s.text for s in self.segments).replace(" ", "").lower()
-        if joined != self.corrected_query.replace(" ", "").lower():
-            raise ValueError("segments do not cover corrected_query")
-        return self
+class Salary(BaseModel):
+    model_config = ConfigDict(extra="allow")               # keep any extra keys the model emits
+    amount: float | None = None
+    min: float | None = None
+    max: float | None = None
+    currency: str | None = None
+    unit: str | None = None                                # hour / year / month ...
 
 
-# ---------------- Task 2 output ----------------
-class ExpandedTitle(BaseModel):
-    title: str
-    source: Literal["cvr", "taxonomy"]
-
-
-class Task2Output(BaseModel):
-    expanded_titles: list[ExpandedTitle]
+class QUOutput(BaseModel):
+    titles: list[TitleIntent] = Field(default_factory=list)
+    salary: list[Salary] = Field(default_factory=list)
+    location: list[str] = Field(default_factory=list)
 
 
 # ---------------- Final result / cache item ----------------
 class QUResult(BaseModel):
     query: str
     query_norm: str
-    task1: Task1Output
-    task2: Task2Output
+    output: QUOutput
     model_version: str
     source: Literal["redis", "dynamodb", "model"] = "model"
 
 
-# ---------------- Training example (chat-format jsonl) ----------------
+# ---------------- Training example (prompt / completion jsonl) ----------------
 class ChatMessage(BaseModel):
     role: Literal["system", "user", "assistant"]
     content: str
@@ -95,6 +74,6 @@ class ChatMessage(BaseModel):
 
 class SFTExample(BaseModel):
     id: str
-    task: TaskName
-    messages: list[ChatMessage]
+    prompt: list[ChatMessage]          # system + user (context + query)
+    completion: list[ChatMessage]      # one assistant message: the TypeScript-style calls
     meta: dict = Field(default_factory=dict)

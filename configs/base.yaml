@@ -24,26 +24,28 @@ retrieval:
   taxonomy_k: 8
   min_cvr: 0.0                     # TODO(business): CVR filter threshold
 
-labels: [title, location, salary, others]
-
 prompts:
   dir: "configs/prompts"
-  task1_template: "task1_segment.j2"
-  task2_template: "task2_expand.j2"
+  template: "qu.j2"
   system_template: "system.j2"
+
+# Guardrail after generation: drop each title_expansion whose embedding cosine similarity to its title is below threshold
+guardrail:
+  enabled: true
+  threshold: 0.75                  # TODO(business): tune on labeled data; depends on the embedding model
 
 teacher:
   base_model: "meta-llama/Meta-Llama-3-8B-Instruct"
   model_path: "outputs/teacher-8b-sft/merged"
-  model_version: "teacher-8b-v1"
+  model_version: "teacher-8b-v2"
 
 student:
   model_path: "outputs/student-1.5b-distill/merged"
-  model_version: "student-1.5b-v1"
+  model_version: "student-1.5b-v2"
   backend: "hf"                    # hf | vllm
   use_cvr_context: false           # on a production cache miss, only query OpenSearch
 
 serving:
-  cache_model_version: "teacher-8b-v1"
+  cache_model_version: "teacher-8b-v2"
   max_new_tokens: 256
   temperature: 0.0

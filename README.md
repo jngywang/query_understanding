@@ -1,25 +1,38 @@
 # query_understanding
 
-Query understanding for search. Two tasks:
+Query understanding for job search. One model call per query does spelling correction, segmentation/labeling and
+title expansion together, written as TypeScript-style calls:
 
-| Task | What it does | Output |
-|---|---|---|
-| task1 | Spelling correction + segmentation + labeling (title / location / salary / others) | `{"corrected_query": str, "segments": [{"text": str, "label": str}]}` |
-| task2 | Title expansion, restricted to two sources: (a) historical top-CVR titles for the same query (DynamoDB exact match), (b) internal taxonomy (OpenSearch embedding kNN) | `{"expanded_titles": [{"title": str, "source": "cvr"\|"taxonomy"}]}` |
+```ts
+// prompt (user): nurse job $50/h; Atlanta, GA
+title("nurse");
+title_expansion(["registered nurse", "licensed practical nurse"]);
+salary({ amount: 50, currency: "USD", unit: "hour" });
+location("Atlanta, GA");
+```
 
-Results are finally converted into Solr template must / should clauses by `inference/solr.py`.
+- Each `title()` is immediately followed by its `title_expansion()`, so the expansion is written already seeing the title.
+- `location` is labeled whether it comes after `;` or is written inside the query (`data scientst in seattle`); the gold set has both.
+- The prompt also carries context fetched once per query: (a) historical top-CVR titles for the same query (DynamoDB exact match),
+  (b) internal taxonomy titles (OpenSearch embedding kNN). In production a cache miss has no CVR, so the context is taxonomy-only.
+- **Guardrail** (after parsing; used in teacher generation, eval and production): each expansion is embedded and compared with its title;
+  expansions with cosine similarity below `guardrail.threshold` are dropped.
+
+Production entry: `QUService.understand(query)` (`inference/service.py`) returns a `QUResult` whose `output` is
+`{"titles": [{"title", "expansions"}], "salary": [...], "location": [...]}` (JSON via `model_dump`); `qu query "<q>"` prints it.
+How it is exposed (service / RPC) and how it maps to search-engine queries are left to the serving side / downstream.
 
 ## System flow
 
 ```
-           ┌──────────── context (fetched once per query, shared by both task prompts) ────────────┐
+           ┌──────────── context (fetched once per query, rendered into the prompt) ───────────────┐
  query ──▶ │ normalize ─▶ DynamoDB top_cvr (exact)   +   OpenSearch taxonomy (kNN)                 │
            └────────────────────────────────────────────────────────────────────────────────────────┘
 ① Storage    qu ingest cvr / taxonomy
-② Teacher    gold labels ─▶ qu data sft ─▶ qu train sft (Llama3-8B-Instruct, QLoRA, task1/task2 in separate batches) ─▶ merge
-③ Generate   many queries ─▶ qu generate (vLLM) ─▶ DynamoDB query_cache  +  teacher_outputs.jsonl
-④ Distill    qu data distill (CVR context dropout) ─▶ qu train distill (1.5B / 0.6B) ─▶ qu eval to pick a model
-⑤ Serve      query ─▶ Redis ─▶ DynamoDB cache ─▶ (miss) taxonomy-only context + student ─▶ Solr params
+② Teacher    gold prompt/completion ─▶ qu data sft ─▶ qu train sft (Llama3-8B-Instruct, QLoRA) ─▶ merge ─▶ eval vs gold
+③ Generate   many queries ─▶ qu generate (vLLM + guardrail) ─▶ DynamoDB query_cache  +  teacher_outputs.jsonl
+④ Distill    qu data distill (CVR context dropout) ─▶ qu train distill (1.5B / 0.6B) ─▶ eval vs the same gold (no CVR)
+⑤ Inference  QUService: query ─▶ normalize ─▶ Redis ─▶ DynamoDB cache ─▶ (miss) taxonomy-only context + student ─▶ parse + guardrail
 ```
 
 ## Layout
@@ -34,7 +47,7 @@ configs/
   base.yaml local.yaml aws.yaml   runtime config (selected by QU_ENV, overridable with QU__A__B=x)
   sft_teacher_8b.yaml             teacher SFT hyperparameters
   distill_student.yaml            student distillation hyperparameters
-  prompts/*.j2                    ★ prompt templates (shared by training and inference)
+  prompts/*.j2                    ★ prompt template system.j2 + qu.j2 (shared by training and inference)
 src/qu/
   config.py  schemas.py           config / system-wide data structures
   common/normalize.py             ★ query normalization (= primary key of every table)
@@ -44,11 +57,11 @@ src/qu/
   context/retriever.py            fetch context once (batch / single, with / without CVR)
   prompts/builder.py              context -> chat messages
   data/                           ingest_cvr ★, ingest_taxonomy, build_sft, build_distill ★
-  training/                       sampler (task-homogeneous batches), dataset (answer-only loss), trainer, logit_kd (reserved)
+  training/                       dataset (completion-only loss), trainer (shared by SFT and distill), logit_kd (reserved)
   generation/teacher_generate.py  teacher batch generation -> cache + distillation raw data
-  inference/                      model_runner (HF/vLLM), pipeline, parser ★, service, solr ★
-  eval/                           metrics ★ + evaluation entry point
-  api/app.py                      FastAPI
+  output/                         parser ★ (TS calls <-> QUOutput), guardrail ★ -- shared by generation, eval and inference
+  inference/                      model_runner (HF/vLLM), pipeline, service (= production entry point)
+  eval/                           metrics ★ + evaluation entry point (any model vs gold; raw + guarded)
   cli.py                          CLI entry point for every step
 data/sample/                      small samples to run the pipeline end to end
 ```
@@ -62,7 +75,7 @@ make up                 # docker: dynamodb-local:8000 redis:6379 opensearch:9200
 make infra              # create tables / index
 make seed               # load sample CVR + taxonomy
 qu context "senoir java developr nyc"   # inspect the context and rendered prompts
-make sft-data           # -> data/sft/{train,eval}.jsonl
+make sft-data           # -> data/sft/{train,eval,eval_no_cvr}.jsonl
 make test
 ```
 
@@ -86,9 +99,9 @@ export QU_ENV=aws                        # every make/qu step below uses configs
 bash infra/scripts/setup_aws.sh          # kNN index on the managed domain (re-runnable)
 make install-train
 make seed sft-data
-make train-teacher merge-teacher
+make train-teacher merge-teacher eval-teacher
 make generate distill-data train-student eval-student
-make serve
+qu query "nurse job $50/h; Atlanta, GA"
 ```
 
 ### One-time AWS setup (create by hand, once per account)
@@ -107,7 +120,7 @@ pick another and update the file listed.
 ## Design notes
 
 - **One prompt definition**: SFT, teacher generation, student distillation and online inference all go through `PromptBuilder`, avoiding train/serve skew.
-- **Separate batches per task**: `TaskHomogeneousBatchSampler`; with `unit: step` the whole gradient-accumulation window is a single task. At inference both tasks still share one generation batch.
+- **Two-step eval, both against gold**: `make eval-teacher` (teacher on `data/sft/eval.jsonl`, full context), then `make eval-student` (student on `data/sft/eval_no_cvr.jsonl`: same gold, CVR removed). Gold eval queries are excluded from distillation data.
 - **Student inputs match production**: on a cache miss production only queries OpenSearch, so distillation data drops the CVR context with probability `cvr_drop_prob`, and the label is the teacher's output under a CVR-free input (`generate --also-no-cvr`).
-- **No hallucinated expansions**: `parser.parse_task2` keeps only titles present in the two candidate lists and corrects the source.
+- **Guardrail on expansions**: `inference/guardrail.py` drops expansions whose embedding similarity to their title is below the threshold; applied to teacher results before caching (so distillation labels are filtered too) and to student results online.
 - **Cache versioning**: both Redis keys and DynamoDB items carry `model_version`, so old cache entries stop matching once the teacher version changes.

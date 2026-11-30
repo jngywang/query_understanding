@@ -1,3 +1,0 @@
-{"query": "senoir java developr nyc 150k", "corrected_query": "senior java developer nyc 150k", "segments": [{"text": "senior java developer", "label": "title"}, {"text": "nyc", "label": "location"}, {"text": "150k", "label": "salary"}]}
-{"query": "registerd nurse remote", "corrected_query": "registered nurse remote", "segments": [{"text": "registered nurse", "label": "title"}, {"text": "remote", "label": "others"}]}
-{"query": "data scientst in seattle", "corrected_query": "data scientist in seattle", "segments": [{"text": "data scientist", "label": "title"}, {"text": "in", "label": "others"}, {"text": "seattle", "label": "location"}]}

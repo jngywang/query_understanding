@@ -44,9 +44,13 @@ class RetrievalCfg(BaseModel):
 
 class PromptCfg(BaseModel):
     dir: str
-    task1_template: str
-    task2_template: str
+    template: str
     system_template: str
+
+
+class GuardrailCfg(BaseModel):
+    enabled: bool = True
+    threshold: float = 0.75
 
 
 class ModelCfg(BaseModel):
@@ -68,8 +72,8 @@ class Settings(BaseModel):
     storage: StorageCfg
     embedding: EmbeddingCfg
     retrieval: RetrievalCfg
-    labels: list[str]
     prompts: PromptCfg
+    guardrail: GuardrailCfg = GuardrailCfg()
     teacher: ModelCfg
     student: ModelCfg
     serving: ServingCfg

@@ -1,6 +1,6 @@
 """Result cache: Redis (hot, L1) -> DynamoDB query_cache (full, L2).
 
-- Writer: generation/teacher_generate.py (8B teacher batch results)
+- Writer: generation/teacher_generate.py (8B teacher batch results, after guardrail)
 - Reader: inference/service.py (production checks the cache first)
 """
 
@@ -13,7 +13,7 @@ import orjson
 import redis
 
 from qu.config import Settings
-from qu.schemas import QUResult, Task1Output, Task2Output
+from qu.schemas import QUOutput, QUResult
 from qu.storage.clients import dynamodb_resource, redis_client
 
 log = logging.getLogger(__name__)
@@ -48,8 +48,7 @@ class CacheStore:
         r = QUResult(
             query=item.get("query", query_norm),
             query_norm=query_norm,
-            task1=Task1Output.model_validate_json(item["task1"]),
-            task2=Task2Output.model_validate_json(item["task2"]),
+            output=QUOutput.model_validate_json(item["output"]),
             model_version=item["model_version"],
             source="dynamodb",
         )
@@ -72,8 +71,7 @@ class CacheStore:
             "query": r.query,
             "model_version": r.model_version,
             # Stored as JSON strings: avoids DynamoDB Decimal/nested-map hassles; validated directly by pydantic on read
-            "task1": r.task1.model_dump_json(),
-            "task2": r.task2.model_dump_json(),
+            "output": r.output.model_dump_json(),
             "created_at": now,
         }
         if context_hash:

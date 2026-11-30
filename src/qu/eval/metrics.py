@@ -1,38 +1,49 @@
-"""Evaluation metrics. ★ Business logic: which model ships (1.5B vs 0.6B) is decided by these numbers + latency."""
+"""Evaluation metrics against gold. ★ Business logic: which model ships (1.5B vs 0.6B) is decided by these numbers + latency."""
 
 from __future__ import annotations
 
-from qu.schemas import Task1Output, Task2Output
+from qu.schemas import QUOutput
 
 
-def _spans(t: Task1Output) -> set[tuple[str, str]]:
-    return {(s.text.lower().strip(), s.label.value) for s in t.segments}
+def _norm(s: str) -> str:
+    return " ".join(s.lower().split())
 
 
-def task1_metrics(preds: list[Task1Output], golds: list[Task1Output]) -> dict:
-    tp = fp = fn = 0
-    spell_em = seg_em = 0
-    for p, g in zip(preds, golds):
-        spell_em += p.corrected_query.lower().strip() == g.corrected_query.lower().strip()
-        ps, gs = _spans(p), _spans(g)
-        seg_em += ps == gs
-        tp += len(ps & gs)
-        fp += len(ps - gs)
-        fn += len(gs - ps)
-    prec = tp / (tp + fp) if tp + fp else 0.0
-    rec = tp / (tp + fn) if tp + fn else 0.0
+def _titles(o: QUOutput) -> set[str]:
+    return {_norm(t.title) for t in o.titles}
+
+
+def _expansions(o: QUOutput) -> set[str]:
+    return {_norm(e) for t in o.titles for e in t.expansions}
+
+
+def _locations(o: QUOutput) -> set[str]:
+    return {_norm(x) for x in o.location}
+
+
+def _salaries(o: QUOutput) -> set[tuple]:
+    return {tuple(sorted((k, _norm(v) if isinstance(v, str) else v)
+                         for k, v in s.model_dump(exclude_none=True).items())) for s in o.salary}
+
+
+def _prf(preds: list[set], golds: list[set]) -> dict:
+    tp = sum(len(p & g) for p, g in zip(preds, golds))
+    fp = sum(len(p - g) for p, g in zip(preds, golds))
+    fn = sum(len(g - p) for p, g in zip(preds, golds))
+    p = tp / (tp + fp) if tp + fp else 0.0
+    r = tp / (tp + fn) if tp + fn else 0.0
+    return {"p": p, "r": r, "f1": 2 * p * r / (p + r) if p + r else 0.0}
+
+
+def qu_metrics(preds: list[QUOutput], golds: list[QUOutput]) -> dict:
     n = max(len(golds), 1)
-    return {"spell_em": spell_em / n, "segment_em": seg_em / n, "span_label_p": prec, "span_label_r": rec,
-            "span_label_f1": 2 * prec * rec / (prec + rec) if prec + rec else 0.0}
-
-
-def task2_metrics(preds: list[Task2Output], golds: list[Task2Output], k: int = 5) -> dict:
-    p_sum = r_sum = 0.0
-    for p, g in zip(preds, golds):
-        pk = [t.title.lower() for t in p.expanded_titles[:k]]
-        gs = {t.title.lower() for t in g.expanded_titles}
-        hit = len(set(pk) & gs)
-        p_sum += hit / len(pk) if pk else 0.0
-        r_sum += hit / len(gs) if gs else 1.0
-    n = max(len(golds), 1)
-    return {f"p@{k}": p_sum / n, f"r@{k}": r_sum / n}
+    out = {}
+    for name, f in (("title", _titles), ("title_expansion", _expansions), ("location", _locations),
+                    ("salary", _salaries)):
+        out[name] = _prf([f(p) for p in preds], [f(g) for g in golds])
+    # whole query right: same titles (with their expansions as sets), salary and location
+    def key(o: QUOutput):
+        return ({(_norm(t.title), frozenset(map(_norm, t.expansions))) for t in o.titles}, _salaries(o), _locations(o))
+    out["exact_match"] = sum(key(p) == key(g) for p, g in zip(preds, golds)) / n
+    out["empty_pred_rate"] = sum(p == QUOutput() and g != QUOutput() for p, g in zip(preds, golds)) / n
+    return out
