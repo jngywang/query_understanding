@@ -11,10 +11,10 @@ from qu.config import get_settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 app = typer.Typer(no_args_is_help=True, add_completion=False)
-infra_app = typer.Typer(help="IaC for local/remote storage (DynamoDB tables, OpenSearch kNN index)")
+infra_app = typer.Typer(help="IaC for storage (DynamoDB tables, OpenSearch kNN index)")
 ingest_app = typer.Typer(help="Load data: CVR -> DynamoDB, taxonomy -> OpenSearch")
 data_app = typer.Typer(help="Build training data")
-train_app = typer.Typer(help="Training (g5)")
+train_app = typer.Typer(help="Training (CUDA GPU)")
 app.add_typer(infra_app, name="infra")
 app.add_typer(ingest_app, name="ingest")
 app.add_typer(data_app, name="data")

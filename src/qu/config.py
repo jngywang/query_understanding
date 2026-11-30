@@ -15,13 +15,13 @@ CONFIG_DIR = PROJECT_ROOT / "configs"
 
 
 class StorageCfg(BaseModel):
+    backend: str                       # module name under qu/storage/backends/ (connection details live there)
     table_prefix: str
     dynamodb_endpoint: str | None = None
-    aws_region: str = "us-east-1"
+    aws_region: str = "us-east-1"      # boto3 requires a region even for dynamodb-local
     redis_url: str
     redis_ttl_seconds: int = 86400
     opensearch_url: str
-    opensearch_aws_auth: bool = False  # true = managed Amazon OpenSearch Service, requests are SigV4-signed
     taxonomy_index: str
 
     def table(self, name: str) -> str:
@@ -112,7 +112,8 @@ def get_settings() -> Settings:
     env = os.getenv("QU_ENV", "local")
     data = load_yaml(CONFIG_DIR / "base.yaml")
     env_file = CONFIG_DIR / f"{env}.yaml"
-    if env_file.exists():
-        data = _deep_merge(data, load_yaml(env_file))
+    if not env_file.exists():
+        raise FileNotFoundError(f"QU_ENV={env!r} but {env_file} does not exist")
+    data = _deep_merge(data, load_yaml(env_file))
     data = _deep_merge(data, _env_overrides())
     return Settings(**data)

@@ -1,5 +1,4 @@
 # Local dependency services. `make up` starts them; `make infra` creates tables/indices from infra/schemas (idempotent).
-# The same compose file also works on EC2 g5, or swap in managed DynamoDB / OpenSearch (see infra/terraform).
 services:
   dynamodb:
     image: amazon/dynamodb-local:2.5.2
@@ -18,7 +17,7 @@ services:
     image: opensearchproject/opensearch:2.17.1
     environment:
       - discovery.type=single-node
-      - DISABLE_SECURITY_PLUGIN=true          # security plugin disabled locally; production uses a managed domain + IAM
+      - DISABLE_SECURITY_PLUGIN=true          # security plugin disabled: local use only
       - OPENSEARCH_JAVA_OPTS=-Xms1g -Xmx1g    # heap start=max so no resizing delay; only used by selected buckets in IVF list or HNSW mmap and page cache in ANN, computing, mapping, sharding
       - bootstrap.memory_lock=true            # lock memory to prevent swapping to disk
     ulimits:

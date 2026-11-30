@@ -26,7 +26,7 @@ infer = [
   "transformers>=4.44",
   "torch>=2.3",
 ]
-# GPU (g5): training + batch generation
+# CUDA GPU: training + batch generation
 train = [
   "transformers>=4.44",
   "trl>=0.11",

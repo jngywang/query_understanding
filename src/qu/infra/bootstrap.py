@@ -1,7 +1,7 @@
 """IaC applier: reads the declarative definitions in infra/schemas/* and idempotently creates DynamoDB tables and the OpenSearch (kNN) index.
 
-Run the same command locally (dynamodb-local + docker opensearch) and on g5: `qu infra up`.
-Managed AWS DynamoDB is best handled by infra/terraform; existing tables are only checked here, never modified.
+Environment-agnostic: talks to whatever `storage.backend` points at (locally: dynamodb-local + docker opensearch).
+`qu infra up`. Existing tables / indices are only checked, never modified.
 """
 
 from __future__ import annotations
@@ -82,7 +82,9 @@ def up(s: Settings, recreate_index: bool = False) -> None:
 
 
 def down(s: Settings) -> None:
-    """Local cleanup only."""
+    """Deletes every table and the index. Local backend only, so it can never wipe a shared environment."""
+    if s.storage.backend != "local":
+        raise RuntimeError(f"infra down is local-only (storage.backend={s.storage.backend!r})")
     client = dynamodb_client(s)
     spec = yaml.safe_load((SCHEMA_DIR / "dynamodb_tables.yaml").read_text())
     for t in spec["tables"]:

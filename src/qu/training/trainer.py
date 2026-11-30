@@ -1,6 +1,6 @@
 """Shared training entry point for teacher SFT (configs/sft_teacher_8b.yaml) and student sequence-level distillation (configs/distill_student.yaml).
 
-On g5:
+On a CUDA GPU machine:
   accelerate launch -m qu.cli train sft --config configs/sft_teacher_8b.yaml
   accelerate launch -m qu.cli train distill --config configs/distill_student.yaml
 """

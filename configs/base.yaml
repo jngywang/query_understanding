@@ -1,15 +1,12 @@
-# Shared config. Environment differences live in configs/{local,aws}.yaml, selected via QU_ENV; the latter overrides the former.
+# Shared config (environment-agnostic). Environment-specific values (storage backend, endpoints, table prefix, devices)
+# live in configs/<QU_ENV>.yaml, which overrides this file. Currently only configs/local.yaml exists.
 # Any field can also be overridden by env var: QU__STORAGE__REDIS_URL=redis://... (double underscore = nesting)
 
 env: base
 
 storage:
-  table_prefix: "qu-local-"
-  dynamodb_endpoint: null          # null = default AWS endpoint
-  aws_region: us-east-1
-  redis_url: "redis://localhost:6379/0"
+  # backend / table_prefix / dynamodb_endpoint / redis_url / opensearch_url: set per environment
   redis_ttl_seconds: 86400
-  opensearch_url: "http://localhost:9200"
   taxonomy_index: "qu_taxonomy"
 
 embedding:

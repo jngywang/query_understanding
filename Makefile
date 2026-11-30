@@ -1,4 +1,4 @@
-# End-to-end pipeline. Local: make up infra seed sft-data ; g5: make train-teacher merge-teacher eval-teacher generate distill-data train-student eval-student
+# End-to-end pipeline. CPU: make up infra seed sft-data ; CUDA GPU: make train-teacher merge-teacher eval-teacher generate distill-data train-student eval-student
 QU_ENV ?= local
 export QU_ENV
 
@@ -8,7 +8,7 @@ export QU_ENV
 install:            ## local python CPU environment
 	pip install -e ".[infer,dev]"
 
-install-train:      ## g5 GPU environment
+install-train:      ## CUDA GPU environment (training / vLLM)
 	pip install -e ".[train,infer,dev]"
 
 up:                 ## start dynamodb-local / redis / opensearch
@@ -28,7 +28,7 @@ seed:               ## load sample CVR + taxonomy
 sft-data:           ## gold labels -> teacher SFT data
 	qu data sft --gold data/sample/gold.jsonl --out-dir data/sft
 
-# ---------------- Everything below runs on g5 ----------------
+# ---------------- Everything below needs a CUDA GPU (8B QLoRA: >= 24GB, e.g. A10G) ----------------
 train-teacher:
 	accelerate launch -m qu.cli train sft --config configs/sft_teacher_8b.yaml
 merge-teacher:

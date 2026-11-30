@@ -1,5 +1,5 @@
-# Declarative DynamoDB table definitions -- shared by local (dynamodb-local) and AWS.
-# `qu infra up` reads this and creates tables idempotently; table structure in Terraform (infra/terraform) must match.
+# Declarative DynamoDB table definitions -- environment-agnostic.
+# `qu infra up` reads this and creates tables idempotently on the configured backend.
 # Table names get the config table_prefix prepended (e.g. "qu-local-" / "qu-prod-").
 
 tables:

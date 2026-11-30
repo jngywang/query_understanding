@@ -1,4 +1,4 @@
-"""Unified generation interface: teacher batch generation (vLLM, g5) and student online inference (HF or vLLM) both go through here."""
+"""Unified generation interface: teacher batch generation (vLLM, CUDA GPU) and student online inference (HF or vLLM) both go through here."""
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ class HFRunner(ModelRunner):
 
 
 class VLLMRunner(ModelRunner):
-    """Batch training-data generation / high-throughput serving on g5."""
+    """Batch training-data generation / high-throughput serving (CUDA GPU)."""
 
     def __init__(self, model_path: str, max_new_tokens: int = 256, temperature: float = 0.0,
                  gpu_memory_utilization: float = 0.85, max_model_len: int = 2048, guided_json: bool = False):

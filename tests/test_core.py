@@ -92,3 +92,32 @@ def test_metrics():
     assert m["title_expansion"]["p"] == 1.0 and m["title_expansion"]["r"] == 0.5
     assert m["salary"]["r"] == 0.0 and m["exact_match"] == 0.0
     assert qu_metrics([gold], [gold])["exact_match"] == 1.0
+
+
+def test_local_backend_targets_local_endpoints():
+    from qu.storage import clients
+
+    s = get_settings()
+    assert s.storage.backend == "local"
+    ddb = clients.dynamodb_client(s)
+    assert ddb.meta.endpoint_url == s.storage.dynamodb_endpoint
+    assert ddb._request_signer._credentials.access_key == "local"  # never real AWS creds
+    assert clients.opensearch_client(s).transport.hosts[0]["port"] == 9200
+
+
+def test_local_backend_refuses_missing_endpoint():
+    from qu.storage import clients
+
+    s = get_settings().model_copy(deep=True)
+    s.storage.dynamodb_endpoint = None
+    with pytest.raises(ValueError, match="dynamodb_endpoint"):
+        clients.dynamodb_client(s)
+
+
+def test_unknown_backend_is_reported():
+    from qu.storage import clients
+
+    s = get_settings().model_copy(deep=True)
+    s.storage.backend = "nope"
+    with pytest.raises(ValueError, match="unknown storage.backend"):
+        clients.redis_client(s)
