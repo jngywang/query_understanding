@@ -47,6 +47,19 @@ How it is exposed (service / RPC) and how it maps to search-engine queries are l
 ⑤ Inference  QUService: query ─▶ normalize ─▶ Redis ─▶ DynamoDB cache ─▶ (miss) taxonomy-only context + student ─▶ parse + guardrail
 ```
 
+## CLI commands
+```
+qu
+├── infra    up | down
+├── ingest   cvr | taxonomy
+├── data     sft | distill
+├── train    sft | distill | merge
+├── generate
+├── eval
+├── query
+└── context
+```
+
 ## Design notes
 
 - **One prompt definition**: SFT, teacher generation, student distillation and online inference all go through `PromptBuilder`, avoiding train/serve skew.
