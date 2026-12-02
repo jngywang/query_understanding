@@ -18,7 +18,7 @@ lora:
   enabled: false   # small models can be fully fine-tuned
 
 train:
-  max_seq_length: 768
+  max_length: 768
   per_device_train_batch_size: 32
   gradient_accumulation_steps: 1
   learning_rate: 2.0e-5

@@ -14,7 +14,7 @@ quantization:
   load_in_4bit: true      # QLoRA recommended on a 24GB GPU (A10G / 4090); can be turned off with >= 4x24GB
 
 train:
-  max_seq_length: 1024
+  max_length: 1024
   per_device_train_batch_size: 8
   gradient_accumulation_steps: 4
   learning_rate: 2.0e-4

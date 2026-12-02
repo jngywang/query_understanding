@@ -1,5 +1,9 @@
 """Shared training entry point for teacher SFT (configs/sft_teacher_8b.yaml) and student sequence-level distillation (configs/distill_student.yaml).
 
+TRL SFTTrainer does the SFT; PEFT LoRA is switched on by the yaml's `lora.enabled`:
+  teacher  lora on + quantization.load_in_4bit = QLoRA  -> outputs/.../final is an adapter, run `qu train merge`
+  student  lora off = full fine-tune                     -> outputs/.../final is the full model
+
 On a CUDA GPU machine:
   accelerate launch -m qu.cli train sft --config configs/sft_teacher_8b.yaml
   accelerate launch -m qu.cli train distill --config configs/distill_student.yaml
@@ -44,36 +48,37 @@ def read_train_config(path: str | Path) -> TrainedModel:
 
 
 def _load_model(cfg: dict, model_name: str):
+    """Load the base model; with quantization.load_in_4bit it is loaded in 4bit (QLoRA when LoRA is on)."""
     import torch
     from transformers import AutoModelForCausalLM, BitsAndBytesConfig
 
-    quant = cfg.get("quantization", {})
     kw = {"torch_dtype": torch.bfloat16, "attn_implementation": "sdpa"}
-    if quant.get("load_in_4bit"):
+    if cfg.get("quantization", {}).get("load_in_4bit"):
         kw["quantization_config"] = BitsAndBytesConfig(
             load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.bfloat16,
             bnb_4bit_use_double_quant=True)
-    model = AutoModelForCausalLM.from_pretrained(model_name, **kw)
+    return AutoModelForCausalLM.from_pretrained(model_name, **kw)
 
+
+def _peft_config(cfg: dict):
+    """LoRA adapter config from the yaml's `lora:` block; None = full fine-tune."""
     lora = cfg.get("lora", {})
-    if lora.get("enabled"):
-        from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
+    if not lora.get("enabled"):
+        return None
+    from peft import LoraConfig
 
-        if quant.get("load_in_4bit"):
-            model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
-        model = get_peft_model(model, LoraConfig(
-            r=lora["r"], lora_alpha=lora["alpha"], lora_dropout=lora["dropout"],
-            target_modules=lora["target_modules"], task_type="CAUSAL_LM"))
-        model.print_trainable_parameters()
-    return model
+    return LoraConfig(r=lora["r"], lora_alpha=lora["alpha"], lora_dropout=lora["dropout"],
+                      target_modules=lora["target_modules"], task_type="CAUSAL_LM")
 
 
 def train(config_path: str, model_key: str) -> str:
-    """model_key: the yaml field holding the starting model (teacher_model / student_model)."""
-    from datasets import load_dataset
-    from transformers import AutoTokenizer, Trainer, TrainingArguments
+    """model_key: the yaml field holding the starting model (teacher_model / student_model).
 
-    from qu.training.dataset import PadCollator, tokenize_example
+    Data is conversational prompt / completion (SFTExample); SFTTrainer applies the chat template and, with
+    completion_only_loss, computes the loss only on the assistant completion."""
+    from datasets import load_dataset
+    from transformers import AutoTokenizer
+    from trl import SFTConfig, SFTTrainer
 
     cfg = load_yaml(config_path)
     tcfg = cfg["train"]
@@ -83,12 +88,13 @@ def train(config_path: str, model_key: str) -> str:
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
 
-    raw = load_dataset("json", data_files={"train": cfg["train_file"], "eval": cfg["eval_file"]})
-    ds = raw.map(lambda ex: tokenize_example(ex, tok, tcfg["max_seq_length"]),
-                 remove_columns=raw["train"].column_names, num_proc=4)
+    ds = load_dataset("json", data_files={"train": cfg["train_file"], "eval": cfg["eval_file"]})
+    ds = ds.select_columns(["prompt", "completion"])
 
-    args = TrainingArguments(
+    args = SFTConfig(
         output_dir=cfg["output_dir"],
+        max_length=tcfg["max_length"],
+        completion_only_loss=tcfg["completion_only_loss"],
         per_device_train_batch_size=tcfg["per_device_train_batch_size"],
         per_device_eval_batch_size=tcfg["per_device_train_batch_size"],
         gradient_accumulation_steps=tcfg["gradient_accumulation_steps"],
@@ -104,15 +110,16 @@ def train(config_path: str, model_key: str) -> str:
         save_steps=tcfg["save_steps"],
         save_total_limit=3,
         seed=tcfg["seed"],
-        remove_unused_columns=False,
         report_to=["tensorboard"],
     )
-    trainer = Trainer(
+    # peft_config set -> SFTTrainer wraps the model with LoRA (and prepares a 4bit model for k-bit training)
+    trainer = SFTTrainer(
         model=_load_model(cfg, model_name),
         args=args,
         train_dataset=ds["train"],
         eval_dataset=ds["eval"],
-        data_collator=PadCollator(tok.pad_token_id),
+        processing_class=tok,
+        peft_config=_peft_config(cfg),
     )
     trainer.train()
     final_dir = read_train_config(config_path).final_dir

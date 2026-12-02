@@ -6357,7 +6357,7 @@ requires-dist = [
     { name = "tqdm", specifier = ">=4.66" },
     { name = "transformers", marker = "extra == 'infer'", specifier = ">=4.44" },
     { name = "transformers", marker = "extra == 'train'", specifier = ">=4.44" },
-    { name = "trl", marker = "extra == 'train'", specifier = ">=0.11" },
+    { name = "trl", marker = "extra == 'train'", specifier = ">=0.20" },
     { name = "typer", specifier = ">=0.12" },
     { name = "vllm", marker = "extra == 'train'", specifier = ">=0.6" },
 ]
