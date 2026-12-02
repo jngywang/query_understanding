@@ -38,12 +38,12 @@ How it is exposed (service / RPC) and how it maps to search-engine queries are l
 
 ```
            ┌──────────── context (fetched once per query, rendered into the prompt) ───────────────┐
- query ──▶ │ normalize ─▶ DynamoDB top_cvr (exact)   +   OpenSearch taxonomy (kNN)                 │
+ query ──▶ │ normalize ─▶ top CVR (carried on the input row)   +   OpenSearch taxonomy (kNN)       │
            └────────────────────────────────────────────────────────────────────────────────────────┘
-① Storage    qu ingest cvr / taxonomy
-② Teacher    gold prompt/completion ─▶ qu data sft ─▶ qu train sft (Llama3-8B-Instruct, QLoRA) ─▶ merge ─▶ eval vs gold
-③ Generate   many queries ─▶ qu generate (vLLM + guardrail) ─▶ DynamoDB query_cache  +  teacher_outputs.jsonl
-④ Distill    qu data distill (CVR context dropout) ─▶ qu train distill (1.5B / 0.6B) ─▶ eval vs the same gold (no CVR)
+① Storage    qu ingest taxonomy ;  qu data join-cvr (local stand-in for the Spark CVR export → parquet)
+② Teacher    query+CVR parquet ─▶ qu data sft (sample ─▶ labeler LLM ─▶ LLM-as-judge) ─▶ qu train sft (Llama3-8B-Instruct, QLoRA) ─▶ merge ─▶ eval
+③ Generate   query + cvr_titles parquet ─▶ qu generate (vLLM + guardrail) ─▶ DynamoDB query_cache  +  teacher_outputs.jsonl
+④ Distill    qu data distill (CVR context dropout ─▶ LLM-as-judge) ─▶ qu train distill (1.5B / 0.6B) ─▶ eval on the same split (no CVR)
 ⑤ Inference  QUService: query ─▶ normalize ─▶ Redis ─▶ DynamoDB cache ─▶ (miss) taxonomy-only context + student ─▶ parse + guardrail
 ```
 
@@ -51,8 +51,8 @@ How it is exposed (service / RPC) and how it maps to search-engine queries are l
 ```
 qu
 ├── infra    up | down
-├── ingest   cvr | taxonomy
-├── data     sft | distill
+├── ingest   taxonomy
+├── data     join-cvr | sft | distill
 ├── train    sft | distill | merge
 ├── generate
 ├── eval
@@ -63,7 +63,8 @@ qu
 ## Design notes
 
 - **One prompt definition**: SFT, teacher generation, student distillation and online inference all go through `PromptBuilder`, avoiding train/serve skew.
-- **Two-step eval, both against gold**: `make eval-teacher` (teacher on `data/sft/eval.jsonl`, full context), then `make eval-student` (student on `data/sft/eval_no_cvr.jsonl`: same gold, CVR removed). Gold eval queries are excluded from distillation data.
+- **Training data is LLM-labeled and judge-filtered**: SFT data = labeler LLM (`models.labeler`) over sampled queries; distillation data = teacher outputs. Both pass LLM-as-judge (`models.judge`) before they are written; failures go to `rejected.jsonl`. All four models (labeler / judge / teacher / student) are set in `configs/base.yaml` under `models:`; each `backend` maps to `src/qu/inference/runners/<backend>.py`.
+- **Two-step eval against the SFT eval split** (offline, after training): `just eval-teacher` (teacher on `data/sft/eval.jsonl`, full context), then `just eval-student` (student on `data/sft/eval_no_cvr.jsonl`: same split, CVR removed). Those queries are excluded from distillation data. `eval_no_cvr.jsonl` is not used during training.
 - **Student inputs match production**: on a cache miss production only queries OpenSearch, so distillation data drops the CVR context with probability `cvr_drop_prob`, and the label is the teacher's output under a CVR-free input (`generate --also-no-cvr`).
 - **Guardrail on expansions**: `inference/guardrail.py` drops expansions whose embedding similarity to their title is below the threshold; applied to teacher results before caching (so distillation labels are filtered too) and to student results online.
 - **Cache versioning**: both Redis keys and DynamoDB items carry `model_version`, so old cache entries stop matching once the teacher version changes.

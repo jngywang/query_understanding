@@ -1,0 +1,19 @@
+Below is the exact task a model was given, followed by the model's answer.
+
+===== TASK GIVEN TO THE MODEL =====
+{{ qu_prompt }}
+===== END OF TASK =====
+
+===== MODEL ANSWER =====
+{{ answer }}
+===== END OF ANSWER =====
+
+Judge the answer field by field:
+- title_ok: every job title in the query is captured in a title() call, spelling is corrected, and nothing that is not a job title is labeled as one.
+- expansions_ok: each title_expansion() lists titles that are genuinely related to the title on the line above (the context lists are hints, not requirements); no unrelated titles. An empty list is fine only if no reasonable related titles exist.
+- salary_ok: salary() appears if and only if the query states pay, with the correct amount or range, currency and unit.
+- location_ok: location() appears if and only if the query names a place (inside the query or after a ";"), written as in the query.
+- passed: true only if all four fields above are true and the answer follows the required call format.
+
+Reply with exactly this JSON object:
+{"title_ok": true|false, "expansions_ok": true|false, "salary_ok": true|false, "location_ok": true|false, "passed": true|false, "reason": "<one short sentence; say what is wrong if anything>"}

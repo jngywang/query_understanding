@@ -1,4 +1,4 @@
-# Local environment: the docker-compose services (`make up`). Overrides configs/base.yaml.
+# Local environment: the docker-compose services (`just up`). Overrides configs/base.yaml.
 env: local
 storage:
   backend: local                   # -> src/qu/storage/backends/local.py
@@ -6,5 +6,6 @@ storage:
   dynamodb_endpoint: "http://localhost:8000"
   redis_url: "redis://localhost:6379/0"
   opensearch_url: "http://localhost:9200"
-student:
-  backend: "hf"
+models:
+  student:
+    backend: hf                    # -> src/qu/inference/runners/hf.py  (CPU)

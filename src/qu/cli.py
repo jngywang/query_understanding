@@ -12,7 +12,7 @@ from qu.config import get_settings
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 infra_app = typer.Typer(help="IaC for storage (DynamoDB tables, OpenSearch kNN index)")
-ingest_app = typer.Typer(help="Load data: CVR -> DynamoDB, taxonomy -> OpenSearch")
+ingest_app = typer.Typer(help="Load data: taxonomy -> OpenSearch")
 data_app = typer.Typer(help="Build training data")
 train_app = typer.Typer(help="Training (CUDA GPU)")
 app.add_typer(infra_app, name="infra")
@@ -35,12 +35,6 @@ def infra_down():
 
 
 # ---------- 2. ingest ----------
-@ingest_app.command("cvr")
-def ingest_cvr(path: str):
-    from qu.data import ingest_cvr as m
-    typer.echo(f"queries written: {m.run(get_settings(), path)}")
-
-
 @ingest_app.command("taxonomy")
 def ingest_taxonomy(path: str):
     from qu.data import ingest_taxonomy as m
@@ -48,26 +42,34 @@ def ingest_taxonomy(path: str):
 
 
 # ---------- 3. data ----------
+@data_app.command("join-cvr")
+def data_join_cvr(queries: str, cvr_logs: str, out: str = "data/raw/generate_input.parquet"):
+    """Local stand-in for the Spark export: aggregate CVR logs, left-join onto queries -> generate input parquet"""
+    from qu.data import join_cvr
+    typer.echo(join_cvr.run(queries, cvr_logs, out))
+
+
 @data_app.command("sft")
-def data_sft(gold: str = "data/sample/gold.jsonl", out_dir: str = "data/sft", eval_ratio: float = 0.05):
-    """gold prompt/completion + context -> teacher SFT jsonl (train / eval / eval_no_cvr)"""
+def data_sft(input: str, limit: int = 1000, out_dir: str = "data/sft", eval_ratio: float = 0.05, seed: int = 42):
+    """queries-with-CVR parquet -> sample -> labeler LLM -> judge -> teacher SFT jsonl (train / eval / eval_no_cvr)"""
     from qu.data import build_sft
-    typer.echo(build_sft.run(get_settings(), gold, out_dir, eval_ratio))
+    typer.echo(build_sft.run(get_settings(), input, out_dir, limit=limit, eval_ratio=eval_ratio, seed=seed))
 
 
 @data_app.command("distill")
 def data_distill(teacher_out: str = "data/distill/teacher_outputs.jsonl", out_dir: str = "data/distill",
-                 cvr_drop_prob: float = 0.7, exclude: str = "data/sft/eval.jsonl"):
-    """teacher outputs -> student distillation jsonl (skips queries in the gold eval set)"""
+                 cvr_drop_prob: float = 0.7, exclude: str = "data/sft/eval.jsonl", judge: bool = True):
+    """teacher outputs -> judge -> student distillation jsonl (skips queries in the SFT eval split)"""
     from qu.data import build_distill
-    typer.echo(build_distill.run(get_settings(), teacher_out, out_dir, cvr_drop_prob, exclude_path=exclude))
+    typer.echo(build_distill.run(get_settings(), teacher_out, out_dir, cvr_drop_prob, exclude_path=exclude,
+                                 judge=judge))
 
 
 # ---------- 4. train ----------
 @train_app.command("sft")
 def train_sft(config: str = "configs/sft_teacher_8b.yaml"):
     from qu.training.trainer import train
-    typer.echo(train(config, model_key="base_model"))
+    typer.echo(train(config, model_key="teacher_model"))
 
 
 @train_app.command("distill")
@@ -77,26 +79,34 @@ def train_distill(config: str = "configs/distill_student.yaml"):
 
 
 @train_app.command("merge")
-def train_merge(base_model: str, adapter_dir: str, out_dir: str):
-    from qu.training.trainer import merge_lora
-    typer.echo(merge_lora(base_model, adapter_dir, out_dir))
+def train_merge(config: str = "configs/sft_teacher_8b.yaml"):
+    """Merge the LoRA adapter (<output_dir>/final) into the base model -> <output_dir>/merged; all from the training yaml"""
+    from qu.training.trainer import merge_lora, read_train_config
+    t = read_train_config(config)
+    if not t.lora:
+        raise typer.BadParameter(f"{config} is a full fine-tune (lora.enabled false): nothing to merge")
+    typer.echo(merge_lora(t.base_model, t.final_dir, t.merged_dir))
 
 
 # ---------- 5. teacher batch generation -> cache + distillation raw data ----------
 @app.command("generate")
-def generate(queries: str, out: str = "data/distill/teacher_outputs.jsonl", batch_size: int = 512,
-             also_no_cvr: bool = True, write_cache: bool = True, backend: str = "vllm"):
+def generate(input: str, out: str = "data/distill/teacher_outputs.jsonl", batch_size: int = 256,
+             also_no_cvr: bool = True, write_cache: bool = True):
+    """teacher (models.teacher) over the queries-with-CVR parquet -> DynamoDB cache + distillation raw data"""
     from qu.generation import teacher_generate
-    n = teacher_generate.run(get_settings(), queries, out, batch_size, also_no_cvr, write_cache, backend)
+    n = teacher_generate.run(get_settings(), input, out, batch_size, also_no_cvr, write_cache)
     typer.echo(f"generated: {n}")
 
 
 # ---------- 6. eval ----------
 @app.command("eval")
-def evaluate(model_path: str, eval_file: str, backend: str = "vllm", guardrail: bool = True):
-    """Compare a model's output with gold (teacher: data/sft/eval.jsonl, student: data/sft/eval_no_cvr.jsonl); raw + guarded metrics"""
+def evaluate(role: str, eval_file: str, model_path: str = "", guardrail: bool = True):
+    """Model (teacher | student, from config) vs the SFT eval split reference; raw + guarded metrics.
+    teacher: data/sft/eval.jsonl, student: data/sft/eval_no_cvr.jsonl. --model-path overrides the configured path."""
+    if role not in ("teacher", "student"):
+        raise typer.BadParameter("role must be teacher or student")
     from qu.eval import evaluate as m
-    typer.echo(json.dumps(m.run(model_path, eval_file, backend, guardrail=guardrail), indent=2))
+    typer.echo(json.dumps(m.run(role, eval_file, model_path or None, guardrail=guardrail), indent=2))
 
 
 # ---------- 7. inference ----------
@@ -110,12 +120,12 @@ def query(q: str, no_model: bool = False):
 
 
 @app.command("context")
-def context(q: str, no_cvr: bool = False):
-    """Debug context retrieval (CVR + taxonomy kNN) and the rendered prompt"""
+def context(q: str):
+    """Debug context retrieval (taxonomy kNN, no CVR as on a production cache miss) and the rendered prompt"""
     from qu.context import ContextRetriever
     from qu.prompts import PromptBuilder
     s = get_settings()
-    ctx = ContextRetriever(s, use_cvr=not no_cvr).get(q)
+    ctx = ContextRetriever(s).get(q)
     typer.echo(ctx.model_dump_json(indent=2))
     for m in PromptBuilder(s).prompt(ctx):
         typer.echo(f"\n===== {m.role} =====\n{m.content}")

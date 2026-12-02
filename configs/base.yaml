@@ -31,18 +31,35 @@ guardrail:
   enabled: true
   threshold: 0.75                  # TODO(business): tune on labeled data; depends on the embedding model
 
-teacher:
-  base_model: "meta-llama/Meta-Llama-3-8B-Instruct"
-  model_path: "outputs/teacher-8b-sft/merged"
-  model_version: "teacher-8b-v2"
-
-student:
-  model_path: "outputs/student-1.5b-distill/merged"
-  model_version: "student-1.5b-v2"
-  backend: "hf"                    # hf | vllm
-  use_cvr_context: false           # on a production cache miss, only query OpenSearch
+# Every model the system loads or calls at inference time. Each value lives in exactly one place:
+#   backend     inference engine, not the model: src/qu/inference/runners/<backend>.py
+#               (hf = HF transformers, vllm = vLLM, openai = OpenAI API; add a file to add a backend)
+#   model       labeler / judge: API model name, set here.
+#               teacher / student: derived from train_config -- <output_dir>/merged if LoRA else <output_dir>/final
+#               (set `model:` here only to override, e.g. to evaluate another checkpoint)
+#   train_config  teacher / student only: the training yaml, the single source of the base model
+#               (teacher: Llama3-8B-Instruct, student: Qwen2.5-1.5B-Instruct) and of output_dir
+# Shared fields: max_new_tokens, temperature; API backends also take base_url, max_workers.
+models:
+  labeler:                         # writes SFT labels (prompt -> TypeScript-style calls)
+    backend: openai                # -> src/qu/inference/runners/openai.py  (API key: env OPENAI_API_KEY)
+    model: "gpt-4.1"               # TODO: pick
+    base_url: null                 # null = api.openai.com; or any OpenAI-compatible endpoint
+    max_workers: 16
+  judge:                           # LLM-as-judge over SFT + distillation data
+    backend: openai                # -> src/qu/inference/runners/openai.py
+    model: "gpt-4.1"               # TODO: pick
+    base_url: null
+    max_workers: 16
+    max_new_tokens: 512            # verdict JSON with a short reason
+  teacher:                         # Llama3-8B-Instruct + QLoRA SFT
+    backend: vllm                  # -> src/qu/inference/runners/vllm.py  (CUDA GPU, batch generation)
+    train_config: "configs/sft_teacher_8b.yaml"   # base model + output_dir -> model path
+    version: "teacher-8b-v2"
+  student:                         # Qwen2.5-1.5B-Instruct, full fine-tune (distillation)
+    backend: hf                    # -> src/qu/inference/runners/hf.py  (or vllm)
+    train_config: "configs/distill_student.yaml"  # base model + output_dir -> model path
+    version: "student-1.5b-v2"
 
 serving:
   cache_model_version: "teacher-8b-v2"
-  max_new_tokens: 256
-  temperature: 0.0

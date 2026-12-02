@@ -8,10 +8,39 @@ On a CUDA GPU machine:
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
+from pathlib import Path
 
-from qu.config import load_yaml
+from qu.config import PROJECT_ROOT, load_yaml
 
 log = logging.getLogger(__name__)
+
+# the field each training yaml uses for the model training starts from
+MODEL_KEYS = ("teacher_model", "student_model")
+
+
+@dataclass(frozen=True)
+class TrainedModel:
+    """What a training yaml says about its model, and where training / merging writes it."""
+    base_model: str      # what training starts from (HF id or path)
+    final_dir: str       # train() output: LoRA adapter if LoRA, else the full model
+    merged_dir: str      # merge_lora() output: adapter merged into base_model
+    lora: bool
+
+    @property
+    def inference_path(self) -> str:
+        """The directory inference loads: merged weights for LoRA, the trainer output for a full fine-tune."""
+        return self.merged_dir if self.lora else self.final_dir
+
+
+def read_train_config(path: str | Path) -> TrainedModel:
+    cfg = load_yaml(PROJECT_ROOT / path)
+    base = next((cfg[k] for k in MODEL_KEYS if k in cfg), None)
+    if base is None:
+        raise ValueError(f"{path}: needs one of {MODEL_KEYS}")
+    out = cfg["output_dir"]
+    return TrainedModel(base_model=base, final_dir=f"{out}/final", merged_dir=f"{out}/merged",
+                        lora=bool(cfg.get("lora", {}).get("enabled")))
 
 
 def _load_model(cfg: dict, model_name: str):
@@ -39,7 +68,8 @@ def _load_model(cfg: dict, model_name: str):
     return model
 
 
-def train(config_path: str, model_key: str = "base_model") -> str:
+def train(config_path: str, model_key: str) -> str:
+    """model_key: the yaml field holding the starting model (teacher_model / student_model)."""
     from datasets import load_dataset
     from transformers import AutoTokenizer, Trainer, TrainingArguments
 
@@ -85,9 +115,10 @@ def train(config_path: str, model_key: str = "base_model") -> str:
         data_collator=PadCollator(tok.pad_token_id),
     )
     trainer.train()
-    trainer.save_model(f"{cfg['output_dir']}/final")
-    tok.save_pretrained(f"{cfg['output_dir']}/final")
-    return f"{cfg['output_dir']}/final"
+    final_dir = read_train_config(config_path).final_dir
+    trainer.save_model(final_dir)
+    tok.save_pretrained(final_dir)
+    return final_dir
 
 
 def merge_lora(base_model: str, adapter_dir: str, out_dir: str) -> str:

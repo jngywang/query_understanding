@@ -1,70 +1,48 @@
-"""Unified generation interface: teacher batch generation (vLLM, CUDA GPU) and student online inference (HF or vLLM) both go through here."""
+"""Inference entry point for every model role (labeler / judge / teacher / student).
+
+`build_runner(cfg)` takes a `models.<role>` config and returns a ModelRunner:
+  - backend = inference engine -> implementation in qu/inference/runners/<backend>.py (hf | vllm | openai), whose
+    `build(cfg)` loads the model (hf / vllm: weights from disk) or creates the API client (openai)
+  - model   = cfg.model if set; for trained roles (teacher / student) otherwise derived from the training yaml
+              (cfg.train_config) via training.trainer.read_train_config
+"""
 
 from __future__ import annotations
 
+import importlib
 from abc import ABC, abstractmethod
 
+from qu.config import ModelCfg
 from qu.schemas import ChatMessage
 
 
-def _to_dicts(msgs: list[ChatMessage]) -> list[dict]:
+def to_dicts(msgs: list[ChatMessage]) -> list[dict]:
     return [m.model_dump() for m in msgs]
 
 
 class ModelRunner(ABC):
     @abstractmethod
-    def generate(self, batch: list[list[ChatMessage]]) -> list[str]: ...
-
-
-class HFRunner(ModelRunner):
-    """For local / CPU / single-GPU debugging."""
-
-    def __init__(self, model_path: str, max_new_tokens: int = 256, device: str | None = None):
-        import torch
-        from transformers import AutoModelForCausalLM, AutoTokenizer
-
-        self.torch = torch
-        self.tok = AutoTokenizer.from_pretrained(model_path)
-        self.tok.padding_side = "left"
-        if self.tok.pad_token is None:
-            self.tok.pad_token = self.tok.eos_token
-        device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-        dtype = torch.bfloat16 if device == "cuda" else torch.float32
-        self.model = AutoModelForCausalLM.from_pretrained(model_path, torch_dtype=dtype).to(device).eval()
-        self.device = device
-        self.max_new_tokens = max_new_tokens
-
     def generate(self, batch: list[list[ChatMessage]]) -> list[str]:
-        prompts = [self.tok.apply_chat_template(_to_dicts(m), tokenize=False, add_generation_prompt=True)
-                   for m in batch]
-        enc = self.tok(prompts, return_tensors="pt", padding=True, add_special_tokens=False).to(self.device)
-        with self.torch.no_grad():
-            out = self.model.generate(**enc, max_new_tokens=self.max_new_tokens, do_sample=False,
-                                      pad_token_id=self.tok.pad_token_id)
-        gen = out[:, enc["input_ids"].shape[1]:]
-        return self.tok.batch_decode(gen, skip_special_tokens=True)
+        """One chat (system + user messages) per item -> generated text, same order as the input."""
 
 
-class VLLMRunner(ModelRunner):
-    """Batch training-data generation / high-throughput serving (CUDA GPU)."""
+def resolve_model(cfg: ModelCfg) -> str:
+    """The model to load / call: cfg.model, else the inference path of the training yaml's output."""
+    if cfg.model:
+        return cfg.model
+    if cfg.train_config:
+        from qu.training.trainer import read_train_config  # top-level imports only stdlib + config
 
-    def __init__(self, model_path: str, max_new_tokens: int = 256, temperature: float = 0.0,
-                 gpu_memory_utilization: float = 0.85, max_model_len: int = 2048, guided_json: bool = False):
-        from vllm import LLM, SamplingParams
-
-        self.llm = LLM(model=model_path, dtype="bfloat16", gpu_memory_utilization=gpu_memory_utilization,
-                       max_model_len=max_model_len, enable_prefix_caching=True)
-        self.params = SamplingParams(temperature=temperature, max_tokens=max_new_tokens)
-        # TODO: enable vLLM guided decoding (JSON schema) to further reduce parse failures
-
-    def generate(self, batch: list[list[ChatMessage]]) -> list[str]:
-        outs = self.llm.chat([_to_dicts(m) for m in batch], self.params, use_tqdm=False)
-        return [o.outputs[0].text for o in outs]
+        return read_train_config(cfg.train_config).inference_path
+    raise ValueError(f"model role with backend {cfg.backend!r} needs `model` or `train_config`")
 
 
-def build_runner(backend: str, model_path: str, max_new_tokens: int = 256, **kw) -> ModelRunner:
-    if backend == "vllm":
-        return VLLMRunner(model_path, max_new_tokens=max_new_tokens, **kw)
-    if backend == "hf":
-        return HFRunner(model_path, max_new_tokens=max_new_tokens)
-    raise ValueError(f"unknown backend {backend}")
+def build_runner(cfg: ModelCfg) -> ModelRunner:
+    name = cfg.backend
+    try:
+        mod = importlib.import_module(f"qu.inference.runners.{name}")
+    except ModuleNotFoundError as e:
+        if e.name != f"qu.inference.runners.{name}":
+            raise  # the backend exists but one of its own imports failed (e.g. vllm not installed)
+        raise ValueError(f"unknown model backend {name!r}: no module qu/inference/runners/{name}.py") from e
+    return mod.build(cfg.model_copy(update={"model": resolve_model(cfg)}))

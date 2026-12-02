@@ -1,4 +1,4 @@
-"""Evaluation metrics against gold. ★ Business logic: which model ships (1.5B vs 0.6B) is decided by these numbers + latency."""
+"""Evaluation metrics against reference answers (the SFT eval split). ★ Business logic: which model ships (1.5B vs 0.6B) is decided by these numbers + latency."""
 
 from __future__ import annotations
 
@@ -26,24 +26,24 @@ def _salaries(o: QUOutput) -> set[tuple]:
                          for k, v in s.model_dump(exclude_none=True).items())) for s in o.salary}
 
 
-def _prf(preds: list[set], golds: list[set]) -> dict:
-    tp = sum(len(p & g) for p, g in zip(preds, golds))
-    fp = sum(len(p - g) for p, g in zip(preds, golds))
-    fn = sum(len(g - p) for p, g in zip(preds, golds))
+def _prf(preds: list[set], refs: list[set]) -> dict:
+    tp = sum(len(p & g) for p, g in zip(preds, refs))
+    fp = sum(len(p - g) for p, g in zip(preds, refs))
+    fn = sum(len(g - p) for p, g in zip(preds, refs))
     p = tp / (tp + fp) if tp + fp else 0.0
     r = tp / (tp + fn) if tp + fn else 0.0
     return {"p": p, "r": r, "f1": 2 * p * r / (p + r) if p + r else 0.0}
 
 
-def qu_metrics(preds: list[QUOutput], golds: list[QUOutput]) -> dict:
-    n = max(len(golds), 1)
+def qu_metrics(preds: list[QUOutput], refs: list[QUOutput]) -> dict:
+    n = max(len(refs), 1)
     out = {}
     for name, f in (("title", _titles), ("title_expansion", _expansions), ("location", _locations),
                     ("salary", _salaries)):
-        out[name] = _prf([f(p) for p in preds], [f(g) for g in golds])
+        out[name] = _prf([f(p) for p in preds], [f(g) for g in refs])
     # whole query right: same titles (with their expansions as sets), salary and location
     def key(o: QUOutput):
         return ({(_norm(t.title), frozenset(map(_norm, t.expansions))) for t in o.titles}, _salaries(o), _locations(o))
-    out["exact_match"] = sum(key(p) == key(g) for p, g in zip(preds, golds)) / n
-    out["empty_pred_rate"] = sum(p == QUOutput() and g != QUOutput() for p, g in zip(preds, golds)) / n
+    out["exact_match"] = sum(key(p) == key(g) for p, g in zip(preds, refs)) / n
+    out["empty_pred_rate"] = sum(p == QUOutput() and g != QUOutput() for p, g in zip(preds, refs)) / n
     return out

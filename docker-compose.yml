@@ -1,4 +1,4 @@
-# Local dependency services. `make up` starts them; `make infra` creates tables/indices from infra/schemas (idempotent).
+# Local dependency services. `just up` starts them; `just infra` creates tables/indices from infra/schemas (idempotent).
 services:
   dynamodb:
     image: amazon/dynamodb-local:2.5.2

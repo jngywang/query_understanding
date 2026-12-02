@@ -44,15 +44,6 @@ def ensure_dynamodb_tables(s: Settings) -> list[str]:
                                      for a in t["attributes"]],
             "BillingMode": t.get("billing_mode", "PAY_PER_REQUEST"),
         }
-        if gsis := t.get("global_secondary_indexes"):
-            kwargs["GlobalSecondaryIndexes"] = [
-                {
-                    "IndexName": g["name"],
-                    "KeySchema": [{"AttributeName": k["name"], "KeyType": k["type"]} for k in g["key_schema"]],
-                    "Projection": {"ProjectionType": g.get("projection", "ALL")},
-                }
-                for g in gsis
-            ]
         client.create_table(**kwargs)
         client.get_waiter("table_exists").wait(TableName=name)
         if ttl := t.get("ttl_attribute"):

@@ -46,6 +46,8 @@ class PromptCfg(BaseModel):
     dir: str
     template: str
     system_template: str
+    judge_template: str = "judge.j2"
+    judge_system_template: str = "judge_system.j2"
 
 
 class GuardrailCfg(BaseModel):
@@ -54,17 +56,27 @@ class GuardrailCfg(BaseModel):
 
 
 class ModelCfg(BaseModel):
-    model_path: str
-    model_version: str
-    base_model: str | None = None
-    backend: str = "hf"
-    use_cvr_context: bool = True
+    """One model role (labeler / judge / teacher / student). `backend` is the inference engine, i.e. the module that
+    loads or calls the model: qu/inference/runners/<backend>.py."""
+    backend: str
+    model: str | None = None           # API model name, or a local path / HF id; None = derived from train_config
+    train_config: str | None = None    # teacher / student: training yaml (the one place for base model + output_dir)
+    version: str | None = None         # recorded in results and cache items (teacher / student)
+    base_url: str | None = None        # API backends: None = provider default endpoint
+    max_workers: int = 16              # API backends: concurrent requests per batch
+    max_new_tokens: int = 256
+    temperature: float = 0.0
+
+
+class ModelsCfg(BaseModel):
+    labeler: ModelCfg                  # writes SFT labels
+    judge: ModelCfg                    # LLM-as-judge over SFT + distillation data
+    teacher: ModelCfg
+    student: ModelCfg
 
 
 class ServingCfg(BaseModel):
     cache_model_version: str
-    max_new_tokens: int = 256
-    temperature: float = 0.0
 
 
 class Settings(BaseModel):
@@ -74,8 +86,7 @@ class Settings(BaseModel):
     retrieval: RetrievalCfg
     prompts: PromptCfg
     guardrail: GuardrailCfg = GuardrailCfg()
-    teacher: ModelCfg
-    student: ModelCfg
+    models: ModelsCfg
     serving: ServingCfg
 
 

@@ -1,4 +1,4 @@
-"""Query normalization -- this is the primary key of the top_cvr and query_cache tables, so the whole system must use only this function.
+"""Query normalization -- the query_cache primary key and the CVR join key (query_norm), so the whole system must use only this function.
 """
 
 from __future__ import annotations

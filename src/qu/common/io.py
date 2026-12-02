@@ -13,6 +13,14 @@ def read_jsonl(path: str | Path) -> Iterator[dict]:
                 yield orjson.loads(line)
 
 
+def iter_parquet(path: str | Path) -> Iterator[dict]:
+    """Stream rows from a parquet file or a directory of part files; only one record batch is in memory at a time."""
+    import pyarrow.dataset as ds
+
+    for b in ds.dataset(str(path), format="parquet").to_batches():
+        yield from b.to_pylist()
+
+
 def write_jsonl(path: str | Path, rows: Iterable[dict], append: bool = False) -> int:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     n = 0

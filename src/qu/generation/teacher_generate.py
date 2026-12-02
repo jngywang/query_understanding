@@ -5,7 +5,10 @@
   4) also write jsonl (with context) for build_distill to produce student training data
   5) optional: run the teacher again with CVR-free context (result_no_cvr) so the student's CVR-free inputs have aligned labels
 
-Input queries file: one {"query": "..."} per line (e.g. deduplicated queries from the last N days of search logs, sorted by frequency)
+Input: parquet (file or directory of part files) with columns
+  query        raw query (e.g. deduplicated queries from the last N days of search logs, sorted by frequency)
+  cvr_titles   list<struct{title, cvr, clicks, applies}>, the query's top-CVR titles joined in upstream (empty = none)
+Locally `qu data join-cvr` writes it; upstream it is the Spark export. Rows are streamed and processed batch_size at a time.
 """
 
 from __future__ import annotations
@@ -15,7 +18,7 @@ import logging
 import orjson
 from tqdm import tqdm
 
-from qu.common.io import batched, read_jsonl
+from qu.common.io import batched, iter_parquet
 from qu.config import Settings
 from qu.context import ContextRetriever
 from qu.embedding import Encoder
@@ -28,21 +31,21 @@ from qu.storage import CacheStore
 log = logging.getLogger(__name__)
 
 
-def run(s: Settings, queries_path: str, out_path: str, batch_size: int = 512, also_no_cvr: bool = True,
-        write_cache: bool = True, backend: str = "vllm", cache_ttl_days: int | None = None) -> int:
+def run(s: Settings, input_path: str, out_path: str, batch_size: int = 256, also_no_cvr: bool = True,
+        write_cache: bool = True, cache_ttl_days: int | None = None) -> int:
     encoder = Encoder(s.embedding)
-    retriever = ContextRetriever(s, encoder, use_cvr=True)
+    retriever = ContextRetriever(s, encoder)
     guardrail = Guardrail(s.guardrail, encoder)
     builder = PromptBuilder(s)
-    runner = build_runner(backend, s.teacher.model_path, s.serving.max_new_tokens)
+    runner = build_runner(s.models.teacher)
     cache = CacheStore(s, ttl_days=cache_ttl_days)
-    version = s.teacher.model_version
+    version = s.models.teacher.version
 
     # TODO(business): resumable runs (skip queries already in the cache whose context_hash is unchanged)
     n = 0
     with open(out_path, "ab") as f:
-        for chunk in tqdm(batched((r["query"] for r in read_jsonl(queries_path)), batch_size)):
-            ctxs = retriever.get_batch(chunk)
+        for chunk in tqdm(batched(iter_parquet(input_path), batch_size)):
+            ctxs = retriever.get_batch([r["query"] for r in chunk], [r.get("cvr_titles") for r in chunk])
             results, raws = run_contexts(runner, builder, ctxs, version, guardrail)
 
             no_cvr = [None] * len(ctxs)

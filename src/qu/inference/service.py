@@ -27,13 +27,12 @@ class QUService:
     def __init__(self, s: Settings, load_model: bool = True):
         self.s = s
         self.cache = CacheStore(s)
-        # production: the student skips CVR by default (config student.use_cvr_context=false)
+        # production cache miss: taxonomy-only context (CVR exists only in offline data building)
         encoder = Encoder(s.embedding)
-        self.retriever = ContextRetriever(s, encoder, use_cvr=s.student.use_cvr_context)
+        self.retriever = ContextRetriever(s, encoder)
         self.guardrail = Guardrail(s.guardrail, encoder)
         self.builder = PromptBuilder(s)
-        self.runner = (build_runner(s.student.backend, s.student.model_path, s.serving.max_new_tokens)
-                       if load_model else None)
+        self.runner = build_runner(s.models.student) if load_model else None
 
     def understand(self, query: str) -> QUResult:
         t0 = time.perf_counter()
@@ -45,7 +44,7 @@ class QUService:
         if self.runner is None:
             raise RuntimeError("cache miss and no model loaded")
         ctx = self.retriever.get(query)
-        [res], _ = run_contexts(self.runner, self.builder, [ctx], self.s.student.model_version, self.guardrail)
+        [res], _ = run_contexts(self.runner, self.builder, [ctx], self.s.models.student.version, self.guardrail)
         # TODO(business): write student results back to the cache? (suggest Redis only with short TTL, plus async queueing for teacher recompute into DynamoDB)
         log.debug("model %s %.1fms", qn, (time.perf_counter() - t0) * 1e3)
         return res

@@ -1,8 +1,9 @@
 """Fetch context once per incoming query (top CVR + nearest taxonomy titles), shared by both task prompts.
 
-Three usage scenarios, switched by parameter:
-  - teacher SFT data building / teacher batch generation: use_cvr=True
-  - production cache miss (student): use_cvr=False, OpenSearch only
+CVR is never looked up here: it travels with the input row and is passed in.
+  - SFT data building / teacher batch generation: each input parquet row (query joined with the top-CVR
+    aggregate upstream) carries them
+  - production cache miss (student): no CVR, OpenSearch only
 """
 
 from __future__ import annotations
@@ -10,33 +11,38 @@ from __future__ import annotations
 import hashlib
 
 from qu.common.normalize import normalize_query
-from qu.config import Settings
+from qu.config import RetrievalCfg, Settings
 from qu.embedding import Encoder
-from qu.schemas import QueryContext
-from qu.storage import CvrStore, TaxonomyStore
+from qu.schemas import CvrTitle, QueryContext
+from qu.storage import TaxonomyStore
+
+
+def select_cvr(raw: list[dict] | None, cfg: RetrievalCfg) -> list[CvrTitle]:
+    """Input-row cvr_titles -> what goes into the prompt: drop below min_cvr, highest CVR first, keep top_cvr_k."""
+    titles = [CvrTitle.model_validate(t) for t in raw or []]
+    titles = [t for t in titles if t.cvr >= cfg.min_cvr]
+    return sorted(titles, key=lambda t: t.cvr, reverse=True)[: cfg.top_cvr_k]
 
 
 class ContextRetriever:
-    def __init__(self, s: Settings, encoder: Encoder | None = None, use_cvr: bool = True):
+    def __init__(self, s: Settings, encoder: Encoder | None = None):
         self.s = s
-        self.use_cvr = use_cvr
-        self.cvr = CvrStore(s) if use_cvr else None
         self.taxonomy = TaxonomyStore(s, encoder or Encoder(s.embedding))
 
-    def get(self, query: str) -> QueryContext:
+    def get(self, query: str, cvr_titles: list[dict] | None = None) -> QueryContext:
         qn = normalize_query(query)
-        cvr = self.cvr.get(qn) if self.cvr else []
+        cvr = select_cvr(cvr_titles, self.s.retrieval)
         tax = self.taxonomy.search(qn)
         return QueryContext(query=query, query_norm=qn, cvr_titles=cvr, taxonomy_titles=self._dedup(cvr, tax))
 
-    def get_batch(self, queries: list[str]) -> list[QueryContext]:
+    def get_batch(self, queries: list[str], cvr_titles: list[list[dict] | None] | None = None) -> list[QueryContext]:
+        """cvr_titles, if given, is aligned with queries: one raw list per query (None / [] = no CVR)."""
         qns = [normalize_query(q) for q in queries]
-        cvr_map = self.cvr.batch_get(qns) if self.cvr else {}
+        cvrs = [select_cvr(c, self.s.retrieval) for c in (cvr_titles or [None] * len(queries))]
         taxes = self.taxonomy.msearch(qns)
         return [
-            QueryContext(query=q, query_norm=qn, cvr_titles=cvr_map.get(qn, []),
-                         taxonomy_titles=self._dedup(cvr_map.get(qn, []), tax))
-            for q, qn, tax in zip(queries, qns, taxes)
+            QueryContext(query=q, query_norm=qn, cvr_titles=cvr, taxonomy_titles=self._dedup(cvr, tax))
+            for q, qn, cvr, tax in zip(queries, qns, cvrs, taxes)
         ]
 
     @staticmethod

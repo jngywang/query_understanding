@@ -1,5 +1,5 @@
 # 8B teacher SFT (needs a CUDA GPU). One prompt/completion per query; loss only on the completion.
-base_model: "meta-llama/Meta-Llama-3-8B-Instruct"
+teacher_model: "meta-llama/Meta-Llama-3-8B-Instruct"
 train_file: "data/sft/train.jsonl"
 eval_file: "data/sft/eval.jsonl"
 output_dir: "outputs/teacher-8b-sft"
