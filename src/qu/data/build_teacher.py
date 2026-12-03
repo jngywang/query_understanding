@@ -1,4 +1,4 @@
-"""Queries with CVR -> LLM-labeled, judge-filtered teacher SFT data (prompt / completion jsonl).
+"""Queries with CVR -> LLM-labeled, judge-filtered teacher training data (prompt / completion jsonl).
 
 Input: the same parquet as `qu generate` (query, cvr_titles; upstream it is the Iceberg/Spark export of aggregated
 queries with their top-CVR titles). `limit` rows are drawn at random (reservoir sampling, fixed seed, streamed).
@@ -8,7 +8,7 @@ Flow, `batch_size` queries at a time:
   CVR from the row + taxonomy (OpenSearch msearch) -> QU prompt -> labeler LLM (models.labeler) writes the
   TypeScript-style calls -> parse -> LLM-as-judge (models.judge) -> keep only what passes.
 Outputs (out_dir):
-  train.jsonl          teacher SFT train split
+  train.jsonl          teacher train split
   eval.jsonl           eval split with full context: teacher eval loss during training + `qu eval teacher`
   eval_no_cvr.jsonl    same eval split, CVR removed = production cache-miss input; only for `qu eval student`
   rejected.jsonl       labels the judge failed (or empty / unparseable), with the verdict, for spot checks

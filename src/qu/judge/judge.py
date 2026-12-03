@@ -1,4 +1,4 @@
-"""LLM-as-judge over training data: both the LLM-labeled SFT data and the teacher-labeled distillation data pass
+"""LLM-as-judge over training data: both the LLM-labeled teacher data and the teacher-labeled student data pass
 through here before they are written.
 
 The judge sees exactly what the labeling model saw (the rendered QU prompt: task rules + CVR/taxonomy context + query)

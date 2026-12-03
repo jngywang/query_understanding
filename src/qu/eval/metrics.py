@@ -1,4 +1,4 @@
-"""Evaluation metrics against reference answers (the SFT eval split). ★ Business logic: which model ships (1.5B vs 0.6B) is decided by these numbers + latency."""
+"""Evaluation metrics against reference answers (the teacher eval split). ★ Business logic: which model ships (1.5B vs 0.6B) is decided by these numbers + latency."""
 
 from __future__ import annotations
 

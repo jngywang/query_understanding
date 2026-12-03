@@ -23,4 +23,5 @@ class VLLMRunner(ModelRunner):
 
 
 def build(cfg: ModelCfg) -> VLLMRunner:
-    return VLLMRunner(cfg.model, max_new_tokens=cfg.max_new_tokens, temperature=cfg.temperature)
+    return VLLMRunner(cfg.model, max_new_tokens=cfg.max_new_tokens,
+                      temperature=0.0 if cfg.temperature is None else cfg.temperature)

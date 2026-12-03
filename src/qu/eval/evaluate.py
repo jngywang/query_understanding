@@ -1,7 +1,7 @@
-"""Evaluate a model against the reference answers of the SFT eval split (LLM-labeled, judge-passed). Offline
+"""Evaluate a model against the reference answers of the teacher eval split (LLM-labeled, judge-passed). Offline
 experiment after training; same script for both steps:
-  teacher: qu eval teacher data/sft/eval.jsonl          (eval split, full context)
-  student: qu eval student data/sft/eval_no_cvr.jsonl   (same eval split, CVR removed = production cache-miss input)
+  teacher: qu eval teacher data/teacher/eval.jsonl          (eval split, full context)
+  student: qu eval student data/teacher/eval_no_cvr.jsonl   (same eval split, CVR removed = production cache-miss input)
 The model comes from config (models.teacher / models.student); --model-path overrides its path for one run.
 Reports two sets of metrics:
   raw      parse only            = model quality

@@ -189,7 +189,7 @@ def test_onet_taxonomy_flat(tmp_path):
         onet_taxonomy.category("98-0000.00")
 
 
-# ---------------- model runners / LLM-as-judge / SFT + distill data (no network: fake OpenAI client) ----------------
+# ---------------- model runners / LLM-as-judge / teacher + student data (no network: fake OpenAI client) ----------------
 class _FakeOpenAI:
     """Stands in for openai.OpenAI: chat.completions.create(messages=...) -> reply(last user message)."""
 
@@ -271,7 +271,7 @@ def test_judge_sees_the_qu_prompt_and_answer(ctx):
 
 
 def test_sample_rows_reservoir():
-    from qu.data.build_sft import sample_rows
+    from qu.data.build_teacher import sample_rows
 
     rows = [{"query": f"q{i}"} for i in range(1000)]
     a, b = sample_rows(rows, 50, seed=1), sample_rows(rows, 50, seed=1)
@@ -294,8 +294,8 @@ _PASS = '{"title_ok": true, "expansions_ok": true, "salary_ok": true, "location_
 _FAIL = '{"title_ok": false, "expansions_ok": true, "salary_ok": true, "location_ok": true, "other_ok": true, "passed": false, "reason": "x"}'
 
 
-def test_build_sft_labels_judges_and_splits(tmp_path):
-    from qu.data import build_sft, cvr_csv_to_parquet
+def test_build_teacher_labels_judges_and_splits(tmp_path):
+    from qu.data import build_teacher, cvr_csv_to_parquet
     from qu.judge import LLMJudge
 
     queries = [f"nurse {i}" for i in range(40)] + ["astronaut", "gibberish"]
@@ -308,19 +308,19 @@ def test_build_sft_labels_judges_and_splits(tmp_path):
 
     s = get_settings()
     judge = LLMJudge(s, runner=_openai_runner(lambda p: _FAIL if 'title("astronaut")' in p else _PASS))
-    counts = build_sft.run(s, str(tmp_path / "in.parquet"), str(tmp_path / "sft"), limit=100, eval_ratio=0.2,
+    counts = build_teacher.run(s, str(tmp_path / "in.parquet"), str(tmp_path / "teacher"), limit=100, eval_ratio=0.2,
                            batch_size=16, retriever=_FakeRetriever(), labeler=_openai_runner(label), judge=judge)
     assert counts["sampled"] == 42 and counts["rejected"] == 2  # judge fail + empty label
     assert counts["train"] + counts["eval"] == 40 and counts["eval_no_cvr"] == counts["eval"]
-    rejected = {r["query"]: r["verdict"]["reason"] for r in read_jsonl(tmp_path / "sft" / "rejected.jsonl")}
+    rejected = {r["query"]: r["verdict"]["reason"] for r in read_jsonl(tmp_path / "teacher" / "rejected.jsonl")}
     assert rejected == {"astronaut": "x", "gibberish": "empty or unparseable label"}
-    ex = next(read_jsonl(tmp_path / "sft" / "train.jsonl"))
+    ex = next(read_jsonl(tmp_path / "teacher" / "train.jsonl"))
     assert ex["completion"][0]["content"].startswith('title("nurse') and "### Query" in ex["prompt"][1]["content"]
 
 
-def test_build_distill_judge_filters(tmp_path):
+def test_build_student_judge_filters(tmp_path):
     from qu.common.io import write_jsonl
-    from qu.data import build_distill
+    from qu.data import build_student
     from qu.judge import LLMJudge
     from qu.schemas import QUResult
 
@@ -333,9 +333,9 @@ def test_build_distill_judge_filters(tmp_path):
     write_jsonl(tmp_path / "t.jsonl", [row(f"q{i}", "nurse") for i in range(9)] + [row("bad", "astronaut")])
     s = get_settings()
     judge = LLMJudge(s, runner=_openai_runner(lambda p: _FAIL if 'title("astronaut")' in p else _PASS))
-    on = build_distill.run(s, str(tmp_path / "t.jsonl"), str(tmp_path / "on"), exclude_path=None, judge=judge)
+    on = build_student.run(s, str(tmp_path / "t.jsonl"), str(tmp_path / "on"), exclude_path=None, judge=judge)
     assert on["train"] + on["eval"] == 9 and on["rejected"] == 1
-    off = build_distill.run(s, str(tmp_path / "t.jsonl"), str(tmp_path / "off"), exclude_path=None, judge=False)
+    off = build_student.run(s, str(tmp_path / "t.jsonl"), str(tmp_path / "off"), exclude_path=None, judge=False)
     assert off["train"] + off["eval"] == 10 and off["rejected"] == 0
 
 
@@ -344,15 +344,15 @@ def test_trained_roles_resolve_model_from_training_yaml():
     from qu.inference.model_runner import resolve_model
     from qu.training.trainer import read_train_config
 
-    t = read_train_config("configs/sft_teacher_8b.yaml")
+    t = read_train_config("configs/teacher.yaml")
     assert t.base_model == "meta-llama/Meta-Llama-3-8B-Instruct" and t.lora
-    assert t.inference_path == "outputs/teacher-8b-sft/merged"
-    s = read_train_config("configs/distill_student.yaml")
+    assert t.inference_path == "outputs/teacher-8b/merged"
+    s = read_train_config("configs/student.yaml")
     assert s.base_model == "Qwen/Qwen2.5-1.5B-Instruct" and not s.lora
-    assert s.inference_path == "outputs/student-1.5b-distill/final"  # full fine-tune: no merge
+    assert s.inference_path == "outputs/student-1.5b/final"  # full fine-tune: no merge
 
     m = get_settings().models
     assert resolve_model(m.teacher) == t.inference_path and resolve_model(m.student) == s.inference_path
-    assert resolve_model(ModelCfg(backend="hf", model="x", train_config="configs/sft_teacher_8b.yaml")) == "x"
+    assert resolve_model(ModelCfg(backend="hf", model="x", train_config="configs/teacher.yaml")) == "x"
     with pytest.raises(ValueError, match="needs `model` or `train_config`"):
         resolve_model(ModelCfg(backend="hf"))

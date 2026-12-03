@@ -1,7 +1,7 @@
 """Fetch context once per incoming query (top CVR + nearest taxonomy titles), shared by both task prompts.
 
 CVR is never looked up here: it travels with the input row and is passed in.
-  - SFT data building / teacher batch generation: each input parquet row (query joined with the top-CVR
+  - teacher data building / teacher batch generation: each input parquet row (query joined with the top-CVR
     aggregate upstream) carries them
   - production cache miss (student): no CVR, OpenSearch only
 """

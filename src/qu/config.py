@@ -63,14 +63,16 @@ class ModelCfg(BaseModel):
     train_config: str | None = None    # teacher / student: training yaml (the one place for base model + output_dir)
     version: str | None = None         # recorded in results and cache items (teacher / student)
     base_url: str | None = None        # API backends: None = provider default endpoint
+    api_key_env: str = "OPENAI_API_KEY"  # API backends: env var holding the key
     max_workers: int = 16              # API backends: concurrent requests per batch
-    max_new_tokens: int = 256
-    temperature: float = 0.0
+    reasoning_effort: str | None = None  # API backends, reasoning models: sent as-is; None = not sent
+    max_new_tokens: int = 256          # reasoning models: includes reasoning tokens
+    temperature: float | None = 0.0    # None = not sent (reasoning models only accept the default)
 
 
 class ModelsCfg(BaseModel):
-    labeler: ModelCfg                  # writes SFT labels
-    judge: ModelCfg                    # LLM-as-judge over SFT + distillation data
+    labeler: ModelCfg                  # writes teacher training labels
+    judge: ModelCfg                    # LLM-as-judge over teacher + student data
     teacher: ModelCfg
     student: ModelCfg
 

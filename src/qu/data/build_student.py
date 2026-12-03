@@ -1,4 +1,4 @@
-"""Teacher outputs -> student distillation data (prompt / completion jsonl).
+"""Teacher outputs -> student training data (prompt / completion jsonl).
 
 Input: the jsonl written by generation/teacher_generate.py, one row per line:
   {"ctx": QueryContext, "result": QUResult, "result_no_cvr": QUResult | null, "raw": str}
@@ -12,8 +12,8 @@ So "no-CVR" inputs are built with probability cvr_drop_prob, labeled with the te
 Every candidate (the context it ends up paired with + the teacher's answer) goes through LLM-as-judge (models.judge)
 before it is written; failures go to rejected.jsonl with the verdict (`judge=False` / `--no-judge` turns this off).
 
-Queries in the SFT eval split (exclude_path, default data/sft/eval.jsonl) are skipped, so `qu eval student` on
-data/sft/eval_no_cvr.jsonl stays unseen. The eval split written here (teacher labels) is only for the student's
+Queries in the teacher eval split (exclude_path, default data/teacher/eval.jsonl) are skipped, so `qu eval student` on
+data/teacher/eval_no_cvr.jsonl stays unseen. The eval split written here (teacher labels) is only for the student's
 eval loss during training.
 """
 
@@ -24,7 +24,7 @@ from pathlib import Path
 
 from qu.common.io import batched, read_jsonl, write_jsonl
 from qu.config import Settings
-from qu.data.build_sft import _split, make_example
+from qu.data.build_teacher import _split, make_example
 from qu.judge import LLMJudge
 from qu.output.parser import to_ts
 from qu.prompts import PromptBuilder
@@ -50,7 +50,7 @@ def _candidates(teacher_path: str, exclude: set[str], cvr_drop_prob: float, rnd:
 
 
 def run(s: Settings, teacher_path: str, out_dir: str, cvr_drop_prob: float = 0.7, eval_ratio: float = 0.02,
-        exclude_path: str | None = "data/sft/eval.jsonl", seed: int = 42, judge: bool | LLMJudge = True,
+        exclude_path: str | None = "data/teacher/eval.jsonl", seed: int = 42, judge: bool | LLMJudge = True,
         batch_size: int = 256) -> dict[str, int]:
     rnd = random.Random(seed)
     builder = PromptBuilder(s)
@@ -71,7 +71,7 @@ def run(s: Settings, teacher_path: str, out_dir: str, cvr_drop_prob: float = 0.7
             ex = make_example(builder, sctx, answer, meta=meta)
             splits[_split(sctx.query_norm, eval_ratio)].append(ex.model_dump(mode="json"))
 
-    counts = {"skipped_sft_eval": skipped[0]}
+    counts = {"skipped_teacher_eval": skipped[0]}
     for name, rows in splits.items():
         rnd.shuffle(rows)
         counts[name] = write_jsonl(f"{out_dir}/{name}.jsonl", rows)

@@ -2,7 +2,7 @@
   1) fetch CVR + taxonomy context for each query
   2) generate with vLLM (one prompt per query), parse, apply the guardrail
   3) write results to DynamoDB query_cache (+ optional Redis warm-up) -- the production cache
-  4) also write jsonl (with context) for build_distill to produce student training data
+  4) also write jsonl (with context) for build_student to produce student training data
   5) optional: run the teacher again with CVR-free context (result_no_cvr) so the student's CVR-free inputs have aligned labels
 
 Input: parquet (file or directory of part files) with columns

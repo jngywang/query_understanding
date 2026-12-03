@@ -56,37 +56,37 @@ def data_cvr_csv_to_parquet(csv_path: str, out: str = "data/raw/generate_input.p
     typer.echo(cvr_csv_to_parquet.run(csv_path, out))
 
 
-@data_app.command("sft")
-def data_sft(input: str, limit: int = 1000, out_dir: str = "data/sft", eval_ratio: float = 0.05, seed: int = 42):
-    """queries-with-CVR parquet -> sample -> labeler LLM -> judge -> teacher SFT jsonl (train / eval / eval_no_cvr)"""
-    from qu.data import build_sft
-    typer.echo(build_sft.run(get_settings(), input, out_dir, limit=limit, eval_ratio=eval_ratio, seed=seed))
+@data_app.command("teacher")
+def data_teacher(input: str, limit: int = 1000, out_dir: str = "data/teacher", eval_ratio: float = 0.05, seed: int = 42):
+    """queries-with-CVR parquet -> sample -> labeler LLM -> judge -> teacher training jsonl (train / eval / eval_no_cvr)"""
+    from qu.data import build_teacher
+    typer.echo(build_teacher.run(get_settings(), input, out_dir, limit=limit, eval_ratio=eval_ratio, seed=seed))
 
 
-@data_app.command("distill")
-def data_distill(teacher_out: str = "data/distill/teacher_outputs.jsonl", out_dir: str = "data/distill",
-                 cvr_drop_prob: float = 0.7, exclude: str = "data/sft/eval.jsonl", judge: bool = True):
-    """teacher outputs -> judge -> student distillation jsonl (skips queries in the SFT eval split)"""
-    from qu.data import build_distill
-    typer.echo(build_distill.run(get_settings(), teacher_out, out_dir, cvr_drop_prob, exclude_path=exclude,
+@data_app.command("student")
+def data_student(teacher_out: str = "data/student/teacher_outputs.jsonl", out_dir: str = "data/student",
+                 cvr_drop_prob: float = 0.7, exclude: str = "data/teacher/eval.jsonl", judge: bool = True):
+    """teacher outputs -> judge -> student training jsonl (skips queries in the teacher eval split)"""
+    from qu.data import build_student
+    typer.echo(build_student.run(get_settings(), teacher_out, out_dir, cvr_drop_prob, exclude_path=exclude,
                                  judge=judge))
 
 
 # ---------- 4. train ----------
-@train_app.command("sft")
-def train_sft(config: str = "configs/sft_teacher_8b.yaml"):
+@train_app.command("teacher")
+def train_teacher(config: str = "configs/teacher.yaml"):
     from qu.training.trainer import train
     typer.echo(train(config, model_key="teacher_model"))
 
 
-@train_app.command("distill")
-def train_distill(config: str = "configs/distill_student.yaml"):
+@train_app.command("student")
+def train_student(config: str = "configs/student.yaml"):
     from qu.training.trainer import train
     typer.echo(train(config, model_key="student_model"))
 
 
 @train_app.command("merge")
-def train_merge(config: str = "configs/sft_teacher_8b.yaml"):
+def train_merge(config: str = "configs/teacher.yaml"):
     """Merge the LoRA adapter (<output_dir>/final) into the base model -> <output_dir>/merged; all from the training yaml"""
     from qu.training.trainer import merge_lora, read_train_config
     t = read_train_config(config)
@@ -95,11 +95,11 @@ def train_merge(config: str = "configs/sft_teacher_8b.yaml"):
     typer.echo(merge_lora(t.base_model, t.final_dir, t.merged_dir))
 
 
-# ---------- 5. teacher batch generation -> cache + distillation raw data ----------
+# ---------- 5. teacher batch generation -> cache + student raw data ----------
 @app.command("generate")
-def generate(input: str, out: str = "data/distill/teacher_outputs.jsonl", batch_size: int = 256,
+def generate(input: str, out: str = "data/student/teacher_outputs.jsonl", batch_size: int = 256,
              also_no_cvr: bool = True, write_cache: bool = True):
-    """teacher (models.teacher) over the queries-with-CVR parquet -> DynamoDB cache + distillation raw data"""
+    """teacher (models.teacher) over the queries-with-CVR parquet -> DynamoDB cache + student raw data"""
     from qu.generation import teacher_generate
     n = teacher_generate.run(get_settings(), input, out, batch_size, also_no_cvr, write_cache)
     typer.echo(f"generated: {n}")
@@ -108,8 +108,8 @@ def generate(input: str, out: str = "data/distill/teacher_outputs.jsonl", batch_
 # ---------- 6. eval ----------
 @app.command("eval")
 def evaluate(role: str, eval_file: str, model_path: str = "", guardrail: bool = True):
-    """Model (teacher | student, from config) vs the SFT eval split reference; raw + guarded metrics.
-    teacher: data/sft/eval.jsonl, student: data/sft/eval_no_cvr.jsonl. --model-path overrides the configured path."""
+    """Model (teacher | student, from config) vs the teacher eval split reference; raw + guarded metrics.
+    teacher: data/teacher/eval.jsonl, student: data/teacher/eval_no_cvr.jsonl. --model-path overrides the configured path."""
     if role not in ("teacher", "student"):
         raise typer.BadParameter("role must be teacher or student")
     from qu.eval import evaluate as m

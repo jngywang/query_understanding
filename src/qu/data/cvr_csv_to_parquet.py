@@ -1,4 +1,4 @@
-"""CVR data, csv -> the parquet that `qu data sft` and `qu generate` read.
+"""CVR data, csv -> the parquet that `qu data teacher` and `qu generate` read.
 
 Upstream this parquet is the Iceberg/Spark export of queries with their top-CVR titles; locally the CSV is generated
 (see scripts/sample_data_prompt.md). CVR is already computed in the input; this step only checks and reshapes.

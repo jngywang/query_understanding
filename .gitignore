@@ -225,8 +225,8 @@ __marimo__/
 outputs/
 data/raw/
 data/onet/
-data/sft/
-data/distill/
+data/teacher/
+data/student/
 *.safetensors
 .terraform/
 *.tfstate*
