@@ -11,8 +11,6 @@
       "title_id":  { "type": "keyword" },
       "title":     { "type": "keyword" },
       "aliases":   { "type": "keyword" },
-      "parent_id": { "type": "keyword" },
-      "level":     { "type": "integer" },
       "category":  { "type": "keyword" },
       "embedding": {
         "type": "knn_vector",

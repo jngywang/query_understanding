@@ -42,11 +42,18 @@ def ingest_taxonomy(path: str):
 
 
 # ---------- 3. data ----------
-@data_app.command("join-cvr")
-def data_join_cvr(queries: str, cvr_logs: str, out: str = "data/raw/generate_input.parquet"):
-    """Local stand-in for the Spark export: aggregate CVR logs, left-join onto queries -> generate input parquet"""
-    from qu.data import join_cvr
-    typer.echo(join_cvr.run(queries, cvr_logs, out))
+@data_app.command("onet-taxonomy")
+def data_onet_taxonomy(onet_dir: str = "data/onet", out: str = "data/taxonomy/onet_taxonomy.jsonl"):
+    """O*NET database (text, extracted) -> flat taxonomy jsonl for `qu ingest taxonomy`"""
+    from qu.data import onet_taxonomy
+    typer.echo(onet_taxonomy.run(onet_dir, out))
+
+
+@data_app.command("cvr-csv-to-parquet")
+def data_cvr_csv_to_parquet(csv_path: str, out: str = "data/raw/generate_input.parquet"):
+    """CVR csv (query,title,clicks,applies,cvr) -> queries-with-CVR parquet; queries without conversions dropped"""
+    from qu.data import cvr_csv_to_parquet
+    typer.echo(cvr_csv_to_parquet.run(csv_path, out))
 
 
 @data_app.command("sft")

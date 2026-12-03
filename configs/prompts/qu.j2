@@ -3,8 +3,15 @@ Understand the job search query. Correct misspellings, segment the query, and wr
 - title("...")                 a job title in the query (spelling corrected)
 - title_expansion(["...", ...])  related job titles for the title on the line above, ordered by relevance
 - salary({ amount, currency, unit })  or  salary({ min, max, currency, unit })
-- location("...")              a location, whether it is written inside the query or after a ";"
-Write each title() immediately followed by its title_expansion(), then the remaining calls. Omit words that are none of these (e.g. "job", "hiring").
+- location("...")              a location in the query (city, state, zip, "nyc")
+- other("...")                 a filler word to delete from the query (see the rules below)
+Write each title() immediately followed by its title_expansion(), then salary(), location(), and other() last.
+
+Rules for other() — be very conservative. other() deletes words, and deleting an informative word hurts search far more than keeping a filler word.
+- Only these count as other: generic job-search words ("job", "jobs", "career", "careers", "position", "positions", "opening", "openings", "vacancy", "employment", "work" when it just means a job), hiring words ("hiring", "now hiring", "hiring now", "hiring immediately", "apply", "apply now"), and connector words around them ("for", "in", "at", "a", "an", "the").
+- Never put these in other(): seniority ("senior", "jr", "entry level", "lead"), schedule / shift ("night shift", "part time", "weekends", "prn", "per diem"), work arrangement ("remote", "work from home", "hybrid", "on site"), contract type ("contract", "temp", "seasonal", "1099", "w2"), skills / tools / licenses ("python", "cdl a", "bilingual", "forklift certified"), employers ("amazon", "walmart"), benefits or conditions ("no experience", "sign on bonus", "visa sponsorship", "weekly pay"), "near me", and any word you do not recognize.
+- A word that is not title / salary / location / other is simply left out of every call and is kept as-is by downstream search. When unsure, leave the word out rather than calling other().
+- other() takes the words exactly as written in the query, one call per contiguous span (e.g. "nurse jobs hiring now" → other("jobs hiring now")).
 
 ### Context
 Historical top-converting titles for this query:

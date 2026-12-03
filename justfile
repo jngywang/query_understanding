@@ -1,5 +1,5 @@
 # End-to-end pipeline.
-#   CPU:      just up infra seed gen-input sft-data      (sft-data calls the labeler + judge LLMs: OPENAI_API_KEY)
+#   CPU:      just up infra taxonomy seed gen-input sft-data      (sft-data calls the labeler + judge LLMs: OPENAI_API_KEY)
 #   CUDA GPU: just train-teacher merge-teacher eval-teacher generate distill-data train-student eval-student
 # `just` with no arguments lists all recipes.
 
@@ -32,13 +32,17 @@ infra:
 infra-down:
     {{run}} qu infra down
 
-# load sample taxonomy into OpenSearch
-seed:
-    {{run}} qu ingest taxonomy data/sample/taxonomy.jsonl
+# O*NET database (text version, extracted into data/onet/) -> flat taxonomy jsonl
+taxonomy:
+    {{run}} qu data onet-taxonomy data/onet --out data/taxonomy/onet_taxonomy.jsonl
 
-# sample queries + CVR logs -> queries-with-CVR parquet (local stand-in for the Iceberg/Spark export)
+# load the taxonomy into OpenSearch (embeds each title)
+seed:
+    {{run}} qu ingest taxonomy data/taxonomy/onet_taxonomy.jsonl
+
+# CVR csv -> queries-with-CVR parquet (local stand-in for the Iceberg/Spark export)
 gen-input:
-    {{run}} qu data join-cvr data/sample/queries.jsonl data/sample/cvr_logs.jsonl --out data/raw/generate_input.parquet
+    {{run}} qu data cvr-csv-to-parquet data/sample/cvr.csv --out data/raw/generate_input.parquet
 
 # sample N queries from the parquet -> labeler LLM -> LLM-as-judge -> teacher SFT data
 sft-data:

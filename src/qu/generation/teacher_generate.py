@@ -8,7 +8,7 @@
 Input: parquet (file or directory of part files) with columns
   query        raw query (e.g. deduplicated queries from the last N days of search logs, sorted by frequency)
   cvr_titles   list<struct{title, cvr, clicks, applies}>, the query's top-CVR titles joined in upstream (empty = none)
-Locally `qu data join-cvr` writes it; upstream it is the Spark export. Rows are streamed and processed batch_size at a time.
+Locally `qu data cvr-csv-to-parquet` writes it; upstream it is the Spark export. Rows are streamed and processed batch_size at a time.
 """
 
 from __future__ import annotations

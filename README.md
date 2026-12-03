@@ -5,14 +5,14 @@ Query understanding for job search: four tasks, done together in one model call 
 | Task | What it does | Example (`senoir java developr nyc 150k`) |
 |------|--------------|-------------------------------------------|
 | **Misspell** | correct spelling | `senoir java developr` → `senior java developer` |
-| **Segmentation** | split the query into spans, dropping filler words (`job`, `hiring`) | `senior java developer` / `nyc` / `150k` |
-| **Labeling** | label each span as `title` / `salary` / `location` (location inside the query or after `;`) | `title` / `location` / `salary` |
+| **Segmentation** | split the query into spans | `senior java developer` / `nyc` / `150k` |
+| **Labeling** | label each span as `title` / `salary` / `location` / `other` (filler to delete; very conservative: only generic job-search / hiring words such as `job`, `hiring now`; anything informative or doubtful is never `other` and is kept) | `title` / `location` / `salary` |
 | **Rewriting** | expand each title into related titles, ordered by relevance | `java developer`, `backend engineer` |
 
 Every task uses the same context, fetched once per query and rendered into the prompt:
 
-- **Top-CVR titles**: historical top-converting titles for the same query (DynamoDB, exact match on the normalized query).
-- **Job title taxonomy**: related titles from the internal taxonomy (OpenSearch embedding kNN).
+- **Top-CVR titles**: historical top-converting titles for the same query (offline only: carried on each row of the input parquet).
+- **Job title taxonomy**: related titles from the O*NET-based taxonomy (OpenSearch embedding kNN).
 
 They tell the model which spelling is a real title, where a title span ends, what counts as a title, and which titles to rewrite into.
 In production a cache miss has no CVR, so the context is taxonomy-only.
@@ -20,18 +20,19 @@ In production a cache miss has no CVR, so the context is taxonomy-only.
 The output is TypeScript-style calls; each `title()` is immediately followed by its `title_expansion()`, so the rewrite is written already seeing the corrected title:
 
 ```ts
-// prompt (user): nurse job $50/h; Atlanta, GA
+// prompt (user): nurse job $50/h atlanta ga
 title("nurse");
 title_expansion(["registered nurse", "licensed practical nurse"]);
 salary({ amount: 50, currency: "USD", unit: "hour" });
-location("Atlanta, GA");
+location("atlanta ga");
+other("job");
 ```
 
 - **Guardrail** (after parsing; used in teacher generation, eval and production): each expansion is embedded and compared with its title;
   expansions with cosine similarity below `guardrail.threshold` are dropped.
 
 Production entry: `QUService.understand(query)` (`inference/service.py`) returns a `QUResult` whose `output` is
-`{"titles": [{"title", "expansions"}], "salary": [...], "location": [...]}` (JSON via `model_dump`); `qu query "<q>"` prints it.
+`{"titles": [{"title", "expansions"}], "salary": [...], "location": [...], "other": [...]}` (JSON via `model_dump`); `qu query "<q>"` prints it.
 How it is exposed (service / RPC) and how it maps to search-engine queries are left to the serving side / downstream.
 
 ## System flow
@@ -40,7 +41,7 @@ How it is exposed (service / RPC) and how it maps to search-engine queries are l
            ┌──────────── context (fetched once per query, rendered into the prompt) ───────────────┐
  query ──▶ │ normalize ─▶ top CVR (carried on the input row)   +   OpenSearch taxonomy (kNN)       │
            └────────────────────────────────────────────────────────────────────────────────────────┘
-① Storage    qu ingest taxonomy ;  qu data join-cvr (local stand-in for the Spark CVR export → parquet)
+① Storage    qu data onet-taxonomy (O*NET → flat taxonomy) ─▶ qu ingest taxonomy ;  qu data cvr-csv-to-parquet (local stand-in for the Spark CVR export)
 ② Teacher    query+CVR parquet ─▶ qu data sft (sample ─▶ labeler LLM ─▶ LLM-as-judge) ─▶ qu train sft (Llama3-8B-Instruct, QLoRA) ─▶ merge ─▶ eval
 ③ Generate   query + cvr_titles parquet ─▶ qu generate (vLLM + guardrail) ─▶ DynamoDB query_cache  +  teacher_outputs.jsonl
 ④ Distill    qu data distill (CVR context dropout ─▶ LLM-as-judge) ─▶ qu train distill (1.5B / 0.6B) ─▶ eval on the same split (no CVR)
@@ -52,7 +53,7 @@ How it is exposed (service / RPC) and how it maps to search-engine queries are l
 qu
 ├── infra    up | down
 ├── ingest   taxonomy
-├── data     join-cvr | sft | distill
+├── data     onet-taxonomy | cvr-csv-to-parquet | sft | distill
 ├── train    sft | distill | merge
 ├── generate
 ├── eval

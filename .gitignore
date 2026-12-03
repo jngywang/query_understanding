@@ -224,6 +224,7 @@ __marimo__/
 # ---- project ----
 outputs/
 data/raw/
+data/onet/
 data/sft/
 data/distill/
 *.safetensors

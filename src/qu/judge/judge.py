@@ -30,6 +30,7 @@ class Verdict(BaseModel):
     expansions_ok: bool = False
     salary_ok: bool = False
     location_ok: bool = False
+    other_ok: bool = False
     passed: bool = False
     reason: str = ""
 
@@ -43,7 +44,7 @@ def parse_verdict(raw: str) -> Verdict:
     except (json.JSONDecodeError, ValidationError) as e:
         return Verdict(reason=f"judge reply is not a valid verdict: {e.__class__.__name__}: {raw[:200]!r}")
     # passed requires every field to pass, whatever the judge said
-    v.passed = v.passed and v.title_ok and v.expansions_ok and v.salary_ok and v.location_ok
+    v.passed = v.passed and v.title_ok and v.expansions_ok and v.salary_ok and v.location_ok and v.other_ok
     return v
 
 

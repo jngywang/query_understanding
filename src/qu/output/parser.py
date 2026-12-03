@@ -5,6 +5,7 @@ Expected output, one call per line, each title() immediately followed by its tit
   title_expansion(["registered nurse", "licensed practical nurse"]);
   salary({ amount: 50, currency: "USD", unit: "hour" });
   location("Atlanta, GA");
+  other("job");
 
 Parsing is lenient: a call that can't be parsed or has an unknown name is skipped, the rest are kept.
 """
@@ -49,6 +50,8 @@ def parse_output(text: str) -> QUOutput:
                 out.salary.append(Salary.model_validate(val))
             elif name == "location":
                 out.location.append(str(val).strip())
+            elif name == "other":
+                out.other.append(str(val).strip())
             else:
                 log.debug("unknown call %s", name)
         except (orjson.JSONDecodeError, ValidationError, TypeError) as e:
@@ -76,4 +79,6 @@ def to_ts(o: QUOutput) -> str:
         lines.append("salary({ " + ", ".join(f"{k}: {orjson.dumps(v).decode()}" for k, v in d.items()) + " });")
     for loc in o.location:
         lines.append(f"location({orjson.dumps(loc).decode()});")
+    for x in o.other:
+        lines.append(f"other({orjson.dumps(x).decode()});")
     return "\n".join(lines)

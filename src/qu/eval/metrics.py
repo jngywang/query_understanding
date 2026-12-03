@@ -21,6 +21,10 @@ def _locations(o: QUOutput) -> set[str]:
     return {_norm(x) for x in o.location}
 
 
+def _others(o: QUOutput) -> set[str]:
+    return {_norm(x) for x in o.other}
+
+
 def _salaries(o: QUOutput) -> set[tuple]:
     return {tuple(sorted((k, _norm(v) if isinstance(v, str) else v)
                          for k, v in s.model_dump(exclude_none=True).items())) for s in o.salary}
@@ -39,11 +43,13 @@ def qu_metrics(preds: list[QUOutput], refs: list[QUOutput]) -> dict:
     n = max(len(refs), 1)
     out = {}
     for name, f in (("title", _titles), ("title_expansion", _expansions), ("location", _locations),
-                    ("salary", _salaries)):
+                    ("salary", _salaries), ("other", _others)):
         out[name] = _prf([f(p) for p in preds], [f(g) for g in refs])
-    # whole query right: same titles (with their expansions as sets), salary and location
+    # other() deletes words, so its precision matters most: fp = informative words the model would delete
+    # whole query right: same titles (with their expansions as sets), salary, location and other
     def key(o: QUOutput):
-        return ({(_norm(t.title), frozenset(map(_norm, t.expansions))) for t in o.titles}, _salaries(o), _locations(o))
+        return ({(_norm(t.title), frozenset(map(_norm, t.expansions))) for t in o.titles}, _salaries(o), _locations(o),
+                _others(o))
     out["exact_match"] = sum(key(p) == key(g) for p, g in zip(preds, refs)) / n
     out["empty_pred_rate"] = sum(p == QUOutput() and g != QUOutput() for p, g in zip(preds, refs)) / n
     return out

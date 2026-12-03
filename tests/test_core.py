@@ -14,7 +14,8 @@ from qu.schemas import CvrTitle, QueryContext, QUOutput, TaxonomyTitle
 EXAMPLE = ('title("nurse");\n'
            'title_expansion(["registered nurse","licensed practical nurse"]);\n'
            'salary({ amount: 50, currency: "USD", unit: "hour" });\n'
-           'location("Atlanta, GA");')
+           'location("Atlanta, GA");\n'
+           'other("job");')
 
 
 @pytest.fixture
@@ -46,6 +47,7 @@ def test_parse_example():
     assert o.titles[0].expansions == ["registered nurse", "licensed practical nurse"]
     assert o.salary[0].amount == 50 and o.salary[0].unit == "hour"
     assert o.location == ["Atlanta, GA"]
+    assert o.other == ["job"]
 
 
 def test_parse_multi_title_and_garbage():
@@ -128,22 +130,63 @@ def test_select_cvr_filters_sorts_truncates():
     assert select_cvr(None, RetrievalCfg()) == []
 
 
-def test_join_cvr_parquet_streams_in_batches(tmp_path):
-    from qu.common.io import batched, iter_parquet, write_jsonl
-    from qu.data import join_cvr
+def _write_cvr_csv(path, rows):
+    import csv
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["query", "title", "clicks", "applies", "cvr"])
+        w.writerows(rows)
 
-    queries = tmp_path / "q.jsonl"
-    write_jsonl(queries, [{"query": "Java  Developer"}] + [{"query": f"q{i}"} for i in range(299)])
-    out = tmp_path / "in.parquet"
-    stats = join_cvr.run(str(queries), "data/sample/cvr_logs.jsonl", str(out))
-    assert stats == {"queries": 300, "with_cvr": 1}
 
-    chunks = list(batched(iter_parquet(out), 256))
-    assert [len(c) for c in chunks] == [256, 44]
-    first, other = chunks[0][0], chunks[0][1]
-    assert first["query_norm"] == "java developer"
-    assert first["cvr_titles"][0]["title"] == "Java Developer"
-    assert other["cvr_titles"] == []
+def test_cvr_csv_to_parquet_groups_and_streams_in_batches(tmp_path):
+    from qu.common.io import batched, iter_parquet
+    from qu.data import cvr_csv_to_parquet
+
+    out = tmp_path / "s.parquet"
+    stats = cvr_csv_to_parquet.run("data/sample/cvr.csv", str(out))
+    assert stats == {"queries": 5, "with_conversion": 4}  # "astronaut" has no applies -> dropped
+    rows = {r["query_norm"]: r for r in iter_parquet(out)}
+    assert "astronaut" not in rows
+    java = rows["java developer"]["cvr_titles"]
+    assert [t["title"] for t in java] == ["Software Developers", "Computer Programmers", "Web Developers"]
+    assert java[0]["clicks"] == 220 and java[0]["applies"] == 34  # "Java  Developer" merged in
+
+    big = tmp_path / "big.csv"
+    _write_cvr_csv(big, [(f"q{i}", "Registered Nurses", 10, 1, 0.1) for i in range(300)])
+    cvr_csv_to_parquet.run(str(big), str(tmp_path / "big.parquet"))
+    assert [len(c) for c in batched(iter_parquet(tmp_path / "big.parquet"), 256)] == [256, 44]
+
+
+def test_cvr_csv_rejects_bad_rows(tmp_path):
+    from qu.data import cvr_csv_to_parquet
+
+    bad = tmp_path / "bad.csv"
+    _write_cvr_csv(bad, [("nurse", "Registered Nurses", 5, 9, 0.2)])  # applies > clicks
+    with pytest.raises(ValueError, match="line 2"):
+        cvr_csv_to_parquet.run(str(bad), str(tmp_path / "x.parquet"))
+
+
+def test_onet_taxonomy_flat(tmp_path):
+    from qu.data import onet_taxonomy
+
+    (tmp_path / "Occupation Data.txt").write_text(
+        "O*NET-SOC Code\tTitle\tDescription\n"
+        "29-1141.00\tRegistered Nurses\tx\n"
+        "15-2051.00\tData Scientists\tx\n")
+    (tmp_path / "Sample of Reported Titles.txt").write_text(
+        "O*NET-SOC Code\tReported Job Title\tShown in My Next Move\n"
+        "29-1141.00\tStaff Nurse\tY\n"
+        "29-1141.00\tstaff nurse\tN\n"
+        "29-1141.00\tRegistered Nurses\tN\n"
+        "99-9999.00\tUnknown\tN\n")
+    out = tmp_path / "tax.jsonl"
+    assert onet_taxonomy.run(str(tmp_path), str(out)) == {"occupations": 2, "with_aliases": 1}
+    docs = {d["title_id"]: d for d in read_jsonl(out)}
+    assert docs["29-1141.00"] == {"title_id": "29-1141.00", "title": "Registered Nurses", "aliases": ["Staff Nurse"],
+                                  "category": "Healthcare Practitioners and Technical"}
+    assert docs["15-2051.00"]["category"] == "Computer and Mathematical"
+    with pytest.raises(ValueError, match="major group"):
+        onet_taxonomy.category("98-0000.00")
 
 
 # ---------------- model runners / LLM-as-judge / SFT + distill data (no network: fake OpenAI client) ----------------
@@ -201,7 +244,7 @@ def test_openai_runner_keeps_order_and_survives_failures():
 def test_parse_verdict():
     from qu.judge import parse_verdict
 
-    ok = '{"title_ok": true, "expansions_ok": true, "salary_ok": true, "location_ok": true, "passed": true, "reason": ""}'
+    ok = '{"title_ok": true, "expansions_ok": true, "salary_ok": true, "location_ok": true, "other_ok": true, "passed": true, "reason": ""}'
     assert parse_verdict(f"```json\n{ok}\n```").passed
     # passed is forced false when any field fails
     assert not parse_verdict(ok.replace('"salary_ok": true', '"salary_ok": false')).passed
@@ -218,7 +261,7 @@ def test_judge_sees_the_qu_prompt_and_answer(ctx):
     def reply(text):
         seen.append(text)
         ok = "nurse" in text and "senoir java developr nyc" in text and "Java Developer" in text
-        return ('{"title_ok": %s, "expansions_ok": true, "salary_ok": true, "location_ok": true, "passed": true}'
+        return ('{"title_ok": %s, "expansions_ok": true, "salary_ok": true, "location_ok": true, "other_ok": true, "passed": true}'
                 % ("true" if ok else "false"))
 
     s = get_settings()
@@ -247,18 +290,17 @@ class _FakeRetriever:
                 for q, c in zip(queries, cvr_titles or [None] * len(queries))]
 
 
-_PASS = '{"title_ok": true, "expansions_ok": true, "salary_ok": true, "location_ok": true, "passed": true}'
-_FAIL = '{"title_ok": false, "expansions_ok": true, "salary_ok": true, "location_ok": true, "passed": false, "reason": "x"}'
+_PASS = '{"title_ok": true, "expansions_ok": true, "salary_ok": true, "location_ok": true, "other_ok": true, "passed": true}'
+_FAIL = '{"title_ok": false, "expansions_ok": true, "salary_ok": true, "location_ok": true, "other_ok": true, "passed": false, "reason": "x"}'
 
 
 def test_build_sft_labels_judges_and_splits(tmp_path):
-    from qu.common.io import write_jsonl
-    from qu.data import build_sft, join_cvr
+    from qu.data import build_sft, cvr_csv_to_parquet
     from qu.judge import LLMJudge
 
-    queries = [{"query": f"nurse {i}"} for i in range(40)] + [{"query": "astronaut"}, {"query": "gibberish"}]
-    write_jsonl(tmp_path / "q.jsonl", queries)
-    join_cvr.run(str(tmp_path / "q.jsonl"), "data/sample/cvr_logs.jsonl", str(tmp_path / "in.parquet"))
+    queries = [f"nurse {i}" for i in range(40)] + ["astronaut", "gibberish"]
+    _write_cvr_csv(tmp_path / "cvr.csv", [(q, "Registered Nurses", 10, 1, 0.1) for q in queries])
+    cvr_csv_to_parquet.run(str(tmp_path / "cvr.csv"), str(tmp_path / "in.parquet"))
 
     def label(prompt):
         q = prompt.rsplit("### Query", 1)[1].strip()

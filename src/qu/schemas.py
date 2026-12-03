@@ -55,6 +55,7 @@ class QUOutput(BaseModel):
     titles: list[TitleIntent] = Field(default_factory=list)
     salary: list[Salary] = Field(default_factory=list)
     location: list[str] = Field(default_factory=list)
+    other: list[str] = Field(default_factory=list)          # filler spans to delete from the query ("jobs", "hiring now")
 
 
 # ---------------- Final result / cache item ----------------

@@ -51,7 +51,7 @@ class TaxonomyStore:
         return [self._parse(r) if "hits" in r else [] for r in resp["responses"]]
 
     def bulk_index(self, docs: list[dict]) -> int:
-        """docs: {title_id, title, aliases?, parent_id?, level?, category?}; embeddings are computed here."""
+        """docs: {title_id, title, aliases?, category?}; embeddings are computed here."""
         texts = [d["title"] for d in docs]
         vecs = self.encoder.encode_docs(texts)
         actions = [
