@@ -49,27 +49,30 @@ def data_onet_taxonomy(onet_dir: str = "data/onet", out: str = "data/taxonomy/on
     typer.echo(onet_taxonomy.run(onet_dir, out))
 
 
-@data_app.command("cvr-csv-to-parquet")
-def data_cvr_csv_to_parquet(csv_path: str, out: str = "data/raw/generate_input.parquet"):
-    """CVR csv (query,title,clicks,applies,cvr) -> queries-with-CVR parquet; queries without conversions dropped"""
-    from qu.data import cvr_csv_to_parquet
-    typer.echo(cvr_csv_to_parquet.run(csv_path, out))
+@data_app.command("engagement-csv-to-parquet")
+def data_engagement_csv_to_parquet(csv_path: str, out: str = "data/raw/generate_input.parquet"):
+    """engagement csv (one row per query: own occupation + up to 3 CVR occupations) -> queries parquet"""
+    from qu.data import engagement_csv_to_parquet
+    typer.echo(engagement_csv_to_parquet.run(csv_path, out))
 
 
 @data_app.command("teacher")
-def data_teacher(input: str, limit: int = 1000, out_dir: str = "data/teacher", eval_ratio: float = 0.05, seed: int = 42):
+def data_teacher(input: str, limit: int = 1000, out_dir: str = "data/teacher", eval_ratio: float = 0.05, seed: int = 42,
+                 cvr_drop_prob: float = 0.3):
     """queries-with-CVR parquet -> sample -> labeler LLM -> judge -> teacher training jsonl (train / eval / eval_no_cvr)"""
     from qu.data import build_teacher
-    typer.echo(build_teacher.run(get_settings(), input, out_dir, limit=limit, eval_ratio=eval_ratio, seed=seed))
+    typer.echo(build_teacher.run(get_settings(), input, out_dir, limit=limit, eval_ratio=eval_ratio, seed=seed,
+                                 cvr_drop_prob=cvr_drop_prob))
 
 
 @data_app.command("student")
 def data_student(teacher_out: str = "data/student/teacher_outputs.jsonl", out_dir: str = "data/student",
-                 cvr_drop_prob: float = 0.7, exclude: str = "data/teacher/eval.jsonl", judge: bool = True):
+                 exclude: str = "data/teacher/eval.jsonl", judge: bool = True,
+                 limit: int = 50_000):
     """teacher outputs -> judge -> student training jsonl (skips queries in the teacher eval split)"""
     from qu.data import build_student
-    typer.echo(build_student.run(get_settings(), teacher_out, out_dir, cvr_drop_prob, exclude_path=exclude,
-                                 judge=judge))
+    typer.echo(build_student.run(get_settings(), teacher_out, out_dir, exclude_path=exclude,
+                                 judge=judge, limit=limit))
 
 
 # ---------- 4. train ----------
@@ -98,10 +101,10 @@ def train_merge(config: str = "configs/teacher.yaml"):
 # ---------- 5. teacher batch generation -> cache + student raw data ----------
 @app.command("generate")
 def generate(input: str, out: str = "data/student/teacher_outputs.jsonl", batch_size: int = 256,
-             also_no_cvr: bool = True, write_cache: bool = True):
-    """teacher (models.teacher) over the queries-with-CVR parquet -> DynamoDB cache + student raw data"""
+             write_cache: bool = True):
+    """teacher (models.teacher) over the queries-with-CVR parquet -> DynamoDB cache (high-frequency only) + student raw data"""
     from qu.generation import teacher_generate
-    n = teacher_generate.run(get_settings(), input, out, batch_size, also_no_cvr, write_cache)
+    n = teacher_generate.run(get_settings(), input, out, batch_size, write_cache)
     typer.echo(f"generated: {n}")
 
 

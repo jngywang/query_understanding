@@ -11,8 +11,8 @@ Query understanding for job search: four tasks, done together in one model call 
 
 Every task uses the same context, fetched once per query and rendered into the prompt:
 
-- **Top-CVR titles**: historical top-converting titles for the same query (offline only: carried on each row of the input parquet).
-- **Job title taxonomy**: related titles from the O*NET-based taxonomy (OpenSearch embedding kNN).
+- **Top-CVR occupations** (up to 3): historical top-converting O*NET occupations for the same query, with their number of applies (offline only: carried on each row of the input parquet).
+- **The query's own occupation**: the nearest O*NET occupation in the taxonomy (OpenSearch embedding kNN).
 
 They tell the model which spelling is a real title, where a title span ends, what counts as a title, and which titles to rewrite into.
 In production a cache miss has no CVR, so the context is taxonomy-only.
@@ -20,11 +20,12 @@ In production a cache miss has no CVR, so the context is taxonomy-only.
 The output is TypeScript-style calls; each `title()` is immediately followed by its `title_expansion()`, so the rewrite is written already seeing the corrected title:
 
 ```ts
-// prompt (user): nurse job $50/h atlanta ga
+// prompt (user): query [own occupation | applied 1 | applied 2 | applied 3], missing = empty
+// nurse job $50/h Atlant, GA [Registered Nurses | Registered Nurses (80) | Licensed Practical and Licensed Vocational Nurses (9) | Nursing Assistants (5)]
 title("nurse");
 title_expansion(["registered nurse", "licensed practical nurse"]);
 salary({ amount: 50, currency: "USD", unit: "hour" });
-location("atlanta ga");
+location("Atlanta, GA");
 other("job");
 ```
 
@@ -41,10 +42,10 @@ How it is exposed (service / RPC) and how it maps to search-engine queries are l
            ┌──────────── context (fetched once per query, rendered into the prompt) ───────────────┐
  query ──▶ │ normalize ─▶ top CVR (carried on the input row)   +   OpenSearch taxonomy (kNN)       │
            └────────────────────────────────────────────────────────────────────────────────────────┘
-① Storage    qu data onet-taxonomy (O*NET → flat taxonomy) ─▶ qu ingest taxonomy ;  qu data cvr-csv-to-parquet (local stand-in for the Spark CVR export)
+① Storage    qu data onet-taxonomy (O*NET → flat taxonomy) ─▶ qu ingest taxonomy ;  qu data engagement-csv-to-parquet (local stand-in for the Spark engagement export)
 ② Teacher    query+CVR parquet ─▶ qu data teacher (sample ─▶ labeler LLM ─▶ LLM-as-judge) ─▶ qu train teacher (Llama3-8B-Instruct, QLoRA) ─▶ merge ─▶ eval
 ③ Generate   query + cvr_titles parquet ─▶ qu generate (vLLM + guardrail) ─▶ DynamoDB query_cache  +  teacher_outputs.jsonl
-④ Student    qu data student (CVR context dropout ─▶ LLM-as-judge) ─▶ qu train student (1.5B / 0.6B) ─▶ eval on the same split (no CVR)
+④ Student    qu data student (LLM-as-judge ─▶ CVR removed from the input) ─▶ qu train student (1.5B / 0.6B) ─▶ eval on the same split (no CVR)
 ⑤ Inference  QUService: query ─▶ normalize ─▶ Redis ─▶ DynamoDB cache ─▶ (miss) taxonomy-only context + student ─▶ parse + guardrail
 ```
 
@@ -53,7 +54,7 @@ How it is exposed (service / RPC) and how it maps to search-engine queries are l
 qu
 ├── infra    up | down
 ├── ingest   taxonomy
-├── data     onet-taxonomy | cvr-csv-to-parquet | teacher | student
+├── data     onet-taxonomy | engagement-csv-to-parquet | teacher | student
 ├── train    teacher | student | merge
 ├── generate
 ├── eval
@@ -67,6 +68,8 @@ qu
 - **Training data is LLM-labeled and judge-filtered**: teacher data = labeler LLM (`models.labeler`) over sampled queries; student data = teacher outputs. Both pass LLM-as-judge (`models.judge`) before they are written; failures go to `rejected.jsonl`. All four models (labeler / judge / teacher / student) are set in `configs/base.yaml` under `models:`; each `backend` maps to `src/qu/inference/runners/<backend>.py`.
 - **Training = TRL `SFTTrainer` + PEFT**: one `train()` (`src/qu/training/trainer.py`) for both models; data is conversational prompt/completion, loss only on the completion (`completion_only_loss`). The training yaml's `lora.enabled` decides the method: teacher = LoRA on a 4bit model (QLoRA, then `qu train merge`), student = full fine-tune.
 - **Two-step eval against the teacher eval split** (offline, after training): `just eval-teacher` (teacher on `data/teacher/eval.jsonl`, full context), then `just eval-student` (student on `data/teacher/eval_no_cvr.jsonl`: same split, CVR removed). Those queries are excluded from student data. `eval_no_cvr.jsonl` is not used during training.
-- **Student inputs match production**: on a cache miss production only queries OpenSearch, so student data drops the CVR context with probability `cvr_drop_prob`, and the label is the teacher's output under a CVR-free input (`generate --also-no-cvr`).
+- **High- and low-frequency queries** (`frequency.head_min_freq`): teacher and student training sets are half / half, with the same quota for each SOC major group (first two digits of the `onet` code). `qu generate` runs on all queries but caches only the high-frequency ones, whether or not they have CVR.
+- **Cold start**: the prompt shows one example with CVR (use it) and one without (rely on own knowledge). Part of the teacher's high-frequency train queries get their CVR removed from the input on purpose (`cvr_drop_prob`); low-frequency ones are used as they are.
+- **Student inputs match production**: on a cache miss production only queries OpenSearch, so the student's input never has CVR. The label is what the teacher wrote seeing the CVR. Queries without CVR are only used to fill up the low-frequency half.
 - **Guardrail on expansions**: `inference/guardrail.py` drops expansions whose embedding similarity to their title is below the threshold; applied to teacher results before caching (so distillation labels are filtered too) and to student results online.
 - **Cache versioning**: both Redis keys and DynamoDB items carry `model_version`, so old cache entries stop matching once the teacher version changes.

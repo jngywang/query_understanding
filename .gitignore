@@ -223,10 +223,10 @@ __marimo__/
 
 # ---- project ----
 outputs/
-data/raw/
-data/onet/
-data/teacher/
-data/student/
+# all data files (leading slash: src/qu/data is code)
+/data/
+*.parquet
+*.csv
 *.safetensors
 .terraform/
 *.tfstate*

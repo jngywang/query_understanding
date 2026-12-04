@@ -54,9 +54,9 @@ taxonomy:
 seed:
     {{run}} qu ingest taxonomy {{taxonomy_file}}
 
-# CVR csv -> queries-with-CVR parquet (local stand-in for the Iceberg/Spark export)
+# engagement csv -> queries parquet (local stand-in for the Iceberg/Spark export)
 gen-input:
-    {{run}} qu data cvr-csv-to-parquet data/sample/cvr.csv --out data/raw/generate_input.parquet
+    {{run}} qu data engagement-csv-to-parquet data/sample/engagement.csv --out data/raw/generate_input.parquet
 
 # sample N queries from the parquet -> labeler LLM -> LLM-as-judge -> teacher training data
 teacher-data:
@@ -75,7 +75,7 @@ merge-teacher:
 eval-teacher:
     {{run}} qu eval teacher data/teacher/eval.jsonl
 
-# teacher batch generation -> DynamoDB cache + student raw data
+# teacher batch generation -> DynamoDB cache (high-frequency queries only) + student raw data
 generate:
     {{run}} qu generate data/raw/generate_input.parquet --out data/student/teacher_outputs.jsonl
 

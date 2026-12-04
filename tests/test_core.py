@@ -23,7 +23,7 @@ def ctx():
     return QueryContext(
         query="senoir java developr nyc",
         query_norm="senoir java developr nyc",
-        cvr_titles=[CvrTitle(title="Java Developer", cvr=0.15)],
+        cvr_titles=[CvrTitle(title="Java Developer", applies=30)],
         taxonomy_titles=[TaxonomyTitle(title_id="T102", title="Backend Engineer")],
     )
 
@@ -36,9 +36,9 @@ def test_prompt_has_context_and_query(ctx):
     b = PromptBuilder(get_settings())
     msgs = b.prompt(ctx)
     assert [m.role for m in msgs] == ["system", "user"]
-    p = msgs[1].content
-    assert "Java Developer" in p and "Backend Engineer" in p and ctx.query in p
-    assert "(none)" in b.user_prompt(ctx.without_cvr())
+    assert msgs[1].content == "senoir java developr nyc [Backend Engineer | Java Developer (30) |  | ]"
+    assert b.user_prompt(ctx.without_cvr()) == "senoir java developr nyc [Backend Engineer |  |  | ]"
+    assert "title_expansion" in msgs[0].content  # rules + examples
 
 
 def test_parse_example():
@@ -120,50 +120,58 @@ def test_unknown_backend_is_reported():
         clients.redis_client(s)
 
 
-def test_select_cvr_filters_sorts_truncates():
+def test_select_cvr_sorts_truncates():
     from qu.config import RetrievalCfg
     from qu.context.retriever import select_cvr
 
-    raw = [{"title": f"t{i}", "cvr": c, "clicks": 10, "applies": 1} for i, c in enumerate([0.1, 0.5, 0.01, 0.3])]
-    out = select_cvr(raw, RetrievalCfg(top_cvr_k=2, min_cvr=0.05))
-    assert [t.title for t in out] == ["t1", "t3"]
+    raw = [{"title": f"t{i}", "applies": n} for i, n in enumerate([10, 50, 1, 30])]
+    assert [t.title for t in select_cvr(raw, RetrievalCfg(top_cvr_k=2))] == ["t1", "t3"]
     assert select_cvr(None, RetrievalCfg()) == []
 
 
-def _write_cvr_csv(path, rows):
+def _write_engagement_csv(path, rows):
+    """rows: (query, freq, applies to Registered Nurses; 0 = no CVR)"""
     import csv
+
+    from qu.data.engagement_csv_to_parquet import COLUMNS
     with open(path, "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["query", "title", "clicks", "applies", "cvr"])
-        w.writerows(rows)
+        w.writerow(COLUMNS)
+        for q, freq, n in rows:
+            w.writerow([q, freq, "29-1141.00", "Registered Nurses", *(["Registered Nurses", n] if n else ["", ""]), "", "", "", ""])
 
 
-def test_cvr_csv_to_parquet_groups_and_streams_in_batches(tmp_path):
+def test_engagement_csv_to_parquet_merges_and_streams_in_batches(tmp_path):
     from qu.common.io import batched, iter_parquet
-    from qu.data import cvr_csv_to_parquet
+    from qu.data import engagement_csv_to_parquet
 
     out = tmp_path / "s.parquet"
-    stats = cvr_csv_to_parquet.run("data/sample/cvr.csv", str(out))
-    assert stats == {"queries": 5, "with_conversion": 4}  # "astronaut" has no applies -> dropped
+    (tmp_path / "s.csv").write_text(
+        "query,freq,onet_code,onet,cvr1,applies1,cvr2,applies2,cvr3,applies3\n"
+        "java developer,900,15-1252.00,Software Developers,Software Developers,30,Computer Programmers,12,Web Developers,9\n"
+        "Java  Developer,40,15-1252.00,Software Developers,Software Developers,4,,,,\n"
+        "astronaut,12,17-2011.00,Aerospace Engineers,,,,,,\n")
+    assert engagement_csv_to_parquet.run(str(tmp_path / "s.csv"), str(out)) == {"queries": 2, "with_cvr": 1}
     rows = {r["query_norm"]: r for r in iter_parquet(out)}
-    assert "astronaut" not in rows
-    java = rows["java developer"]["cvr_titles"]
-    assert [t["title"] for t in java] == ["Software Developers", "Computer Programmers", "Web Developers"]
-    assert java[0]["clicks"] == 220 and java[0]["applies"] == 34  # "Java  Developer" merged in
+    assert rows["astronaut"]["cvr_titles"] == []
+    java = rows["java developer"]  # "Java  Developer" merged in
+    assert java["freq"] == 940 and java["onet_code"] == "15-1252.00"
+    assert java["cvr_titles"] == [{"title": "Software Developers", "applies": 34},
+                                  {"title": "Computer Programmers", "applies": 12}, {"title": "Web Developers", "applies": 9}]
 
     big = tmp_path / "big.csv"
-    _write_cvr_csv(big, [(f"q{i}", "Registered Nurses", 10, 1, 0.1) for i in range(300)])
-    cvr_csv_to_parquet.run(str(big), str(tmp_path / "big.parquet"))
+    _write_engagement_csv(big, [(f"q{i}", 50, 1) for i in range(300)])
+    engagement_csv_to_parquet.run(str(big), str(tmp_path / "big.parquet"))
     assert [len(c) for c in batched(iter_parquet(tmp_path / "big.parquet"), 256)] == [256, 44]
 
 
-def test_cvr_csv_rejects_bad_rows(tmp_path):
-    from qu.data import cvr_csv_to_parquet
+def test_engagement_csv_rejects_bad_rows(tmp_path):
+    from qu.data import engagement_csv_to_parquet
 
     bad = tmp_path / "bad.csv"
-    _write_cvr_csv(bad, [("nurse", "Registered Nurses", 5, 9, 0.2)])  # applies > clicks
+    _write_engagement_csv(bad, [("nurse", 50, -1)])
     with pytest.raises(ValueError, match="line 2"):
-        cvr_csv_to_parquet.run(str(bad), str(tmp_path / "x.parquet"))
+        engagement_csv_to_parquet.run(str(bad), str(tmp_path / "x.parquet"))
 
 
 def test_onet_taxonomy_flat(tmp_path):
@@ -267,17 +275,28 @@ def test_judge_sees_the_qu_prompt_and_answer(ctx):
     s = get_settings()
     [v] = LLMJudge(s, runner=_openai_runner(reply), builder=PromptBuilder(s)).judge([ctx], ['title("nurse");'])
     assert v.passed  # judge prompt holds the query, its CVR context and the candidate answer
-    assert "### Context" in seen[0]
+    assert "title_expansion" in seen[0]  # the task rules too
 
 
-def test_sample_rows_reservoir():
-    from qu.data.build_teacher import sample_rows
+def test_sample_balanced():
+    from collections import Counter
 
-    rows = [{"query": f"q{i}"} for i in range(1000)]
-    a, b = sample_rows(rows, 50, seed=1), sample_rows(rows, 50, seed=1)
-    assert a == b and len(a) == 50 and len({r["query"] for r in a}) == 50
-    assert sample_rows(rows, 50, seed=1) != sample_rows(rows, 50, seed=2)
-    assert len(sample_rows(rows[:10] + rows[:10], 50)) == 10  # fewer rows than limit: all (deduplicated)
+    from qu.data.build_teacher import sample_balanced, soc
+
+    freq = get_settings().frequency
+
+    def rows(group, n_head, n_tail):
+        return [{"query": f"{group} {i}", "freq": 500 if i < n_head else 5, "onet_code": f"{group}-1011.00"}
+                for i in range(n_head + n_tail)]
+
+    data = rows("29", 1000, 1000) + rows("15", 300, 50) + rows("53", 3, 40) + rows("11", 5, 0)
+    out = sample_balanced(data, 460, freq, seed=1)  # quota: 460 / 23 groups / 2 = 10 high + 10 low
+    assert Counter((soc(r), freq.is_head(r["freq"])) for r in out) == {
+        ("29", True): 10, ("29", False): 10, ("15", True): 10, ("15", False): 10, ("53", True): 3, ("53", False): 3}
+    assert out == sample_balanced(data, 460, freq, seed=1) != sample_balanced(data, 460, freq, seed=2)
+    assert len(sample_balanced(rows("29", 3, 3) * 2, 460, freq)) == 6  # duplicates skipped
+    with pytest.raises(ValueError, match="head_min_freq"):
+        sample_balanced(rows("29", 5, 0), 460, freq)
 
 
 class _FakeRetriever:
@@ -295,27 +314,34 @@ _FAIL = '{"title_ok": false, "expansions_ok": true, "salary_ok": true, "location
 
 
 def test_build_teacher_labels_judges_and_splits(tmp_path):
-    from qu.data import build_teacher, cvr_csv_to_parquet
+    from qu.data import build_teacher, engagement_csv_to_parquet
     from qu.judge import LLMJudge
 
     queries = [f"nurse {i}" for i in range(40)] + ["astronaut", "gibberish"]
-    _write_cvr_csv(tmp_path / "cvr.csv", [(q, "Registered Nurses", 10, 1, 0.1) for q in queries])
-    cvr_csv_to_parquet.run(str(tmp_path / "cvr.csv"), str(tmp_path / "in.parquet"))
+    _write_engagement_csv(tmp_path / "engagement.csv", [(q, 500 if i % 2 else 5, 1)
+                                           for i, q in enumerate(queries)])
+    engagement_csv_to_parquet.run(str(tmp_path / "engagement.csv"), str(tmp_path / "in.parquet"))
 
     def label(prompt):
-        q = prompt.rsplit("### Query", 1)[1].strip()
+        q = prompt.split(" [")[0]
         return "" if q == "gibberish" else f'title("{q}");\ntitle_expansion(["registered nurse"]);'
 
     s = get_settings()
     judge = LLMJudge(s, runner=_openai_runner(lambda p: _FAIL if 'title("astronaut")' in p else _PASS))
-    counts = build_teacher.run(s, str(tmp_path / "in.parquet"), str(tmp_path / "teacher"), limit=100, eval_ratio=0.2,
-                           batch_size=16, retriever=_FakeRetriever(), labeler=_openai_runner(label), judge=judge)
+    counts = build_teacher.run(s, str(tmp_path / "in.parquet"), str(tmp_path / "teacher"), limit=2000, eval_ratio=0.2,
+                           cvr_drop_prob=0.5, batch_size=16, retriever=_FakeRetriever(), labeler=_openai_runner(label), judge=judge)
     assert counts["sampled"] == 42 and counts["rejected"] == 2  # judge fail + empty label
     assert counts["train"] + counts["eval"] == 40 and counts["eval_no_cvr"] == counts["eval"]
     rejected = {r["query"]: r["verdict"]["reason"] for r in read_jsonl(tmp_path / "teacher" / "rejected.jsonl")}
     assert rejected == {"astronaut": "x", "gibberish": "empty or unparseable label"}
-    ex = next(read_jsonl(tmp_path / "teacher" / "train.jsonl"))
-    assert ex["completion"][0]["content"].startswith('title("nurse') and "### Query" in ex["prompt"][1]["content"]
+    train = list(read_jsonl(tmp_path / "teacher" / "train.jsonl"))
+    assert set(counts["train_cvr"]) == {"given", "dropped"} and 0 < counts["train_head"] < counts["train"]
+    for r in train:  # CVR title is in the input only where it was not dropped
+        assert ("Registered Nurses (1)" in r["prompt"][1]["content"]) == (r["meta"]["cvr"] == "given")
+        assert r["meta"]["head"] or r["meta"]["cvr"] == "given"  # only high-frequency queries lose their CVR
+    assert all(r["meta"]["cvr"] == "given" for r in read_jsonl(tmp_path / "teacher" / "eval.jsonl"))
+    ex = train[0]
+    assert ex["completion"][0]["content"].startswith('title("nurse') and ex["prompt"][1]["content"].startswith("nurse")
 
 
 def test_build_student_judge_filters(tmp_path):
@@ -324,19 +350,62 @@ def test_build_student_judge_filters(tmp_path):
     from qu.judge import LLMJudge
     from qu.schemas import QUResult
 
-    def row(q, title):
-        ctx = QueryContext(query=q, query_norm=q)
+    def row(q, title, freq):
+        ctx = QueryContext(query=q, query_norm=q, cvr_titles=[CvrTitle(title="Registered Nurses", applies=7)])
         out = parse_output(f'title("{title}");')
-        return {"ctx": ctx.model_dump(), "result_no_cvr": None,
+        return {"freq": freq, "onet_code": "29-1141.00", "ctx": ctx.model_dump(),
                 "result": QUResult(query=q, query_norm=q, output=out, model_version="t").model_dump()}
 
-    write_jsonl(tmp_path / "t.jsonl", [row(f"q{i}", "nurse") for i in range(9)] + [row("bad", "astronaut")])
+    write_jsonl(tmp_path / "t.jsonl", [row(f"q{i}", "nurse", 500 if i < 5 else 5) for i in range(9)]
+                + [row("bad", "astronaut", 5)])
     s = get_settings()
     judge = LLMJudge(s, runner=_openai_runner(lambda p: _FAIL if 'title("astronaut")' in p else _PASS))
     on = build_student.run(s, str(tmp_path / "t.jsonl"), str(tmp_path / "on"), exclude_path=None, judge=judge)
     assert on["train"] + on["eval"] == 9 and on["rejected"] == 1
     off = build_student.run(s, str(tmp_path / "t.jsonl"), str(tmp_path / "off"), exclude_path=None, judge=False)
     assert off["train"] + off["eval"] == 10 and off["rejected"] == 0
+    assert off["train_cvr"] == {"dropped": off["train"]}
+    assert all("(7)" not in r["prompt"][1]["content"] for r in read_jsonl(tmp_path / "off" / "train.jsonl"))
+
+
+def test_sample_balanced_cvr_only_fills_low_frequency():
+    from collections import Counter
+
+    from qu.data.build_teacher import sample_balanced
+
+    def rows(name, n, freq, cvr):
+        return [{"query": f"{name} {i}", "freq": freq, "onet_code": "29-1141.00", "cvr_titles": cvr} for i in range(n)]
+
+    data = rows("head", 8, 500, ["x"]) + rows("head none", 50, 500, []) + rows("tail", 3, 5, ["x"]) + rows("tail none", 50, 5, [])
+    out = sample_balanced(data, 460, get_settings().frequency, cvr_only=True)
+    assert Counter(r["query"].rsplit(" ", 1)[0] for r in out) == {"head": 8, "tail": 3, "tail none": 5}
+
+
+def test_generate_caches_only_high_frequency(tmp_path, monkeypatch):
+    from qu.data import engagement_csv_to_parquet
+    from qu.generation import teacher_generate as g
+
+    cached = []
+
+    class Retriever(_FakeRetriever):
+        context_hash = staticmethod(lambda ctx: "h")
+
+    class Cache:
+        def bulk_put(self, results):
+            cached.extend(r.query_norm for r in results)
+
+    monkeypatch.setattr(g, "Encoder", lambda cfg: None)
+    monkeypatch.setattr(g, "ContextRetriever", type("R", (Retriever,), {"__init__": lambda self, s, e: None}))
+    monkeypatch.setattr(g, "Guardrail", lambda cfg, e: None)
+    monkeypatch.setattr(g, "CacheStore", lambda s, ttl_days: Cache())
+    monkeypatch.setattr(g, "build_runner", lambda cfg: _openai_runner(lambda p: 'title("nurse");'))
+    _write_engagement_csv(tmp_path / "c.csv", [("head cvr", 500, 1),
+                                        ("head no cvr", 500, 0),
+                                        ("tail cvr", 5, 1)])
+    engagement_csv_to_parquet.run(str(tmp_path / "c.csv"), str(tmp_path / "in.parquet"))
+    assert g.run(get_settings(), str(tmp_path / "in.parquet"), str(tmp_path / "out.jsonl")) == 3
+    assert cached == ["head cvr", "head no cvr"]
+    assert [r["freq"] for r in read_jsonl(tmp_path / "out.jsonl")] == [500, 500, 5]
 
 
 def test_trained_roles_resolve_model_from_training_yaml():

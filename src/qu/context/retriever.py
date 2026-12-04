@@ -18,10 +18,9 @@ from qu.storage import TaxonomyStore
 
 
 def select_cvr(raw: list[dict] | None, cfg: RetrievalCfg) -> list[CvrTitle]:
-    """Input-row cvr_titles -> what goes into the prompt: drop below min_cvr, highest CVR first, keep top_cvr_k."""
+    """Input-row cvr_titles -> what goes into the prompt: most applies first, keep top_cvr_k."""
     titles = [CvrTitle.model_validate(t) for t in raw or []]
-    titles = [t for t in titles if t.cvr >= cfg.min_cvr]
-    return sorted(titles, key=lambda t: t.cvr, reverse=True)[: cfg.top_cvr_k]
+    return sorted(titles, key=lambda t: t.applies, reverse=True)[: cfg.top_cvr_k]
 
 
 class ContextRetriever:
@@ -33,7 +32,7 @@ class ContextRetriever:
         qn = normalize_query(query)
         cvr = select_cvr(cvr_titles, self.s.retrieval)
         tax = self.taxonomy.search(qn)
-        return QueryContext(query=query, query_norm=qn, cvr_titles=cvr, taxonomy_titles=self._dedup(cvr, tax))
+        return QueryContext(query=query, query_norm=qn, cvr_titles=cvr, taxonomy_titles=tax)
 
     def get_batch(self, queries: list[str], cvr_titles: list[list[dict] | None] | None = None) -> list[QueryContext]:
         """cvr_titles, if given, is aligned with queries: one raw list per query (None / [] = no CVR)."""
@@ -41,15 +40,9 @@ class ContextRetriever:
         cvrs = [select_cvr(c, self.s.retrieval) for c in (cvr_titles or [None] * len(queries))]
         taxes = self.taxonomy.msearch(qns)
         return [
-            QueryContext(query=q, query_norm=qn, cvr_titles=cvr, taxonomy_titles=self._dedup(cvr, tax))
+            QueryContext(query=q, query_norm=qn, cvr_titles=cvr, taxonomy_titles=tax)
             for q, qn, cvr, tax in zip(queries, qns, cvrs, taxes)
         ]
-
-    @staticmethod
-    def _dedup(cvr, tax):
-        # ★ Business logic: drop taxonomy candidates already in the CVR list to avoid duplicates in the prompt
-        seen = {t.title.lower() for t in cvr}
-        return [t for t in tax if t.title.lower() not in seen]
 
     @staticmethod
     def context_hash(ctx: QueryContext) -> str:

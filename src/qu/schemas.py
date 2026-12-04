@@ -13,9 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 # ---------------- Context (fetched once per query: top CVR + taxonomy titles) ----------------
 class CvrTitle(BaseModel):
-    title: str
-    cvr: float
-    clicks: int = 0
+    title: str                         # O*NET occupation
     applies: int = 0
 
 

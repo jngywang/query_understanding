@@ -57,7 +57,8 @@ class LLMJudge:
         self.template = env.get_template(s.prompts.judge_template)
 
     def prompt(self, ctx: QueryContext, answer_ts: str) -> list[ChatMessage]:
-        user = self.template.render(qu_prompt=self.builder.user_prompt(ctx), answer=answer_ts).strip()
+        qu_prompt = "\n\n".join(m.content for m in self.builder.prompt(ctx))
+        user = self.template.render(qu_prompt=qu_prompt, answer=answer_ts).strip()
         return [ChatMessage(role="system", content=self.system), ChatMessage(role="user", content=user)]
 
     def judge(self, ctxs: list[QueryContext], answers_ts: list[str]) -> list[Verdict]:

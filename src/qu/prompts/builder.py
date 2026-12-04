@@ -17,11 +17,11 @@ class PromptBuilder:
         self.template = env.get_template(s.prompts.template)
 
     def user_prompt(self, ctx: QueryContext) -> str:
-        return self.template.render(
-            query=ctx.query,
-            cvr_titles=ctx.cvr_titles,
-            taxonomy_titles=ctx.taxonomy_titles,
-        ).strip()
+        # ★ Business logic: always 4 slots, "query [own occupation | applied 1 | applied 2 | applied 3]"; missing = empty
+        own = [t.title for t in ctx.taxonomy_titles[:1]] or [""]
+        cvr = [f"{t.title} ({t.applies})" for t in ctx.cvr_titles]
+        cvr += [""] * (self.s.retrieval.top_cvr_k - len(cvr))
+        return self.template.render(query=ctx.query, slots=own + cvr).strip()
 
     def prompt(self, ctx: QueryContext) -> list[ChatMessage]:
         return [ChatMessage(role="system", content=self.system),

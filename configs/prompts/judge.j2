@@ -10,9 +10,9 @@ Below is the exact task a model was given, followed by the model's answer.
 
 Judge the answer field by field:
 - title_ok: every job title in the query is captured in a title() call, spelling is corrected, and nothing that is not a job title is labeled as one.
-- expansions_ok: each title_expansion() lists titles that are genuinely related to the title on the line above (the context lists are hints, not requirements); no unrelated titles. An empty list is fine only if no reasonable related titles exist.
+- expansions_ok: each title_expansion() lists titles that are genuinely related to the title on the line above (the occupations in brackets are hints, not requirements); no unrelated titles. An empty list is fine only if no reasonable related titles exist.
 - salary_ok: salary() appears if and only if the query states pay, with the correct amount or range, currency and unit.
-- location_ok: location() appears if and only if the query names a place, written as in the query.
+- location_ok: location() appears if and only if the query names a place, with its spelling corrected.
 - other_ok: every other() span is pure filler allowed by the task's other() rules (generic job-search / hiring / connector words). Be strict: if other() contains any informative word (seniority, shift, remote, contract type, skill, license, employer, benefit, "near me", or anything doubtful), other_ok is false. Leaving a filler word out of other() is fine and does not make other_ok false.
 - passed: true only if all five fields above are true and the answer follows the required call format.
 

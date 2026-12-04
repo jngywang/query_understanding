@@ -37,9 +37,15 @@ class EmbeddingCfg(BaseModel):
 
 
 class RetrievalCfg(BaseModel):
-    top_cvr_k: int = 5
-    taxonomy_k: int = 8
-    min_cvr: float = 0.0
+    top_cvr_k: int = 3
+    taxonomy_k: int = 1
+
+
+class FrequencyCfg(BaseModel):
+    head_min_freq: int = 100       # searched at least this often = high-frequency (head), else low-frequency (tail)
+
+    def is_head(self, freq: int) -> bool:
+        return freq >= self.head_min_freq
 
 
 class PromptCfg(BaseModel):
@@ -86,6 +92,7 @@ class Settings(BaseModel):
     storage: StorageCfg
     embedding: EmbeddingCfg
     retrieval: RetrievalCfg
+    frequency: FrequencyCfg = FrequencyCfg()
     prompts: PromptCfg
     guardrail: GuardrailCfg = GuardrailCfg()
     models: ModelsCfg

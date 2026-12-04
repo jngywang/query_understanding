@@ -17,9 +17,12 @@ embedding:
   batch_size: 64
 
 retrieval:
-  top_cvr_k: 5
-  taxonomy_k: 8
-  min_cvr: 0.0                     # TODO(business): CVR filter threshold
+  top_cvr_k: 3                     # occupations people applied to after the query
+  taxonomy_k: 1                    # the query's own occupation (nearest in the taxonomy)
+
+# High- vs low-frequency queries. Training sets are half / half; only high-frequency queries go into the cache.
+frequency:
+  head_min_freq: 100               # TODO(business): set from the real search-volume distribution
 
 prompts:
   dir: "configs/prompts"

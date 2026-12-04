@@ -9,16 +9,11 @@ output_dir: "outputs/student-1.5b"
 #  - "logit": token-level KD (needs a shared tokenizer or online teacher forward), interface reserved
 mode: sequence
 
-# On a production cache miss only the taxonomy context is available, no CVR.
-# During training CVR context is dropped with some probability so the student sees both input variants.
-context_dropout:
-  cvr_drop_prob: 0.7
-
 lora:
   enabled: false   # small models can be fully fine-tuned
 
 train:
-  max_length: 768
+  max_length: 2048
   per_device_train_batch_size: 32
   gradient_accumulation_steps: 1
   learning_rate: 2.0e-5

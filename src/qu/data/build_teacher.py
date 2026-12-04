@@ -1,8 +1,13 @@
 """Queries with CVR -> LLM-labeled, judge-filtered teacher training data (prompt / completion jsonl).
 
-Input: the same parquet as `qu generate` (query, cvr_titles; upstream it is the Iceberg/Spark export of aggregated
-queries with their top-CVR titles). `limit` rows are drawn at random (reservoir sampling, fixed seed, streamed).
-TODO(business): replace random sampling with the real selection rule.
+Input: the same parquet as `qu generate` (query, freq, onet_code, cvr_titles; upstream it is the Iceberg/Spark export of
+aggregated queries with their top-CVR titles). Up to `limit` rows are drawn at random, the same number
+per SOC major group and, within each group, half high-frequency and half low-frequency queries (see sample_balanced).
+
+CVR (= applies) in the training input:
+  high-frequency queries   left out on purpose for `cvr_drop_prob` of them. The label is still the one written with CVR,
+                           so the model learns to get there from its own knowledge.
+  low-frequency queries    as is: given if the query has any, otherwise empty.
 
 Flow, `batch_size` queries at a time:
   CVR from the row + taxonomy (OpenSearch msearch) -> QU prompt -> labeler LLM (models.labeler) writes the
@@ -20,14 +25,16 @@ from __future__ import annotations
 import hashlib
 import logging
 import random
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 
 from tqdm import tqdm
 
 from qu.common.io import batched, iter_parquet, write_jsonl
 from qu.common.normalize import normalize_query
-from qu.config import Settings
+from qu.config import FrequencyCfg, Settings
 from qu.context import ContextRetriever
+from qu.data.onet_taxonomy import SOC_MAJOR_GROUPS
 from qu.inference.model_runner import ModelRunner, build_runner
 from qu.inference.pipeline import run_contexts
 from qu.judge import LLMJudge
@@ -49,40 +56,76 @@ def make_example(builder: PromptBuilder, ctx: QueryContext, completion: str, met
                       meta={"query_norm": ctx.query_norm, **(meta or {})})
 
 
-def sample_rows(rows: Iterable[dict], k: int, seed: int = 42) -> list[dict]:
-    """Uniform random sample of k rows from a stream (reservoir sampling): one pass, only k rows in memory.
-    Rows with a query_norm already sampled are skipped."""
+def soc(row: dict) -> str:
+    """SOC major group = first two digits of the O*NET-SOC code."""
+    return row["onet_code"][:2]
+
+
+def sample_balanced(rows: Iterable[dict], limit: int, freq: FrequencyCfg, seed: int = 42,
+                    cvr_only: bool = False) -> list[dict]:
+    """Random sample of at most `limit` rows, balanced over SOC major groups and, within each group, half high- and half
+    low-frequency. Every group has the same quota; a group with too few queries gets fewer and is not topped up by others.
+
+    cvr_only: use only queries with CVR. If a group has too few low-frequency ones to match its high-frequency ones, the
+    gap is filled with low-frequency queries without CVR.
+
+    One pass over the stream with one fixed-size reservoir per cell, so memory does not grow with the input.
+    Rows with a query already sampled are skipped."""
+    quota = max(1, limit // (2 * len(SOC_MAJOR_GROUPS)))
     rnd = random.Random(seed)
-    out: list[dict] = []
+    cells: dict[tuple[str, bool, bool], list[dict]] = defaultdict(list)
+    n: Counter = Counter()
     seen: set[str] = set()
-    n = 0
     for r in rows:
         qn = normalize_query(r["query"])
         if qn in seen:
             continue
-        n += 1
-        if len(out) < k:
-            out.append(r)
+        key = (soc(r), freq.is_head(r["freq"]), not cvr_only or bool(r["cvr_titles"]))
+        cell = cells[key]
+        n[key] += 1
+        if len(cell) < quota:
+            cell.append(r)
             seen.add(qn)
-        else:
-            j = rnd.randrange(n)
-            if j < k:
-                seen.discard(normalize_query(out[j]["query"]))
-                out[j] = r
-                seen.add(qn)
+        elif (j := rnd.randrange(n[key])) < quota:
+            seen.discard(normalize_query(cell[j]["query"]))
+            cell[j] = r
+            seen.add(qn)
+
+    out: list[dict] = []
+    for group in SOC_MAJOR_GROUPS:
+        head, tail, filler = cells[group, True, True], cells[group, False, True], cells[group, False, False]
+        if len(tail) < len(head):
+            tail = tail + rnd.sample(filler, min(len(filler), len(head) - len(tail)))
+        k = min(len(head), len(tail))
+        out += rnd.sample(head, k) + rnd.sample(tail, k)
+    if not out:
+        raise ValueError("no SOC group has both high- and low-frequency queries (threshold: frequency.head_min_freq)")
     return out
 
 
+def cvr_status(ctx: QueryContext, dropped: bool) -> str:
+    """CVR in the training input: given / dropped on purpose / none (the query has no CVR)."""
+    return "none" if not ctx.cvr_titles else "dropped" if dropped else "given"
+
+
+def train_counts(train: list[dict]) -> dict:
+    """Make-up of the train split, to check the balance (the judge may reject more of one side)."""
+    return {"train_head": sum(r["meta"]["head"] for r in train),
+            "train_cvr": dict(Counter(r["meta"]["cvr"] for r in train)),
+            "train_soc": dict(sorted(Counter(r["meta"]["soc"] for r in train).items()))}
+
+
 def run(s: Settings, input_path: str, out_dir: str, limit: int = 1000, eval_ratio: float = 0.05, seed: int = 42,
-        batch_size: int = 256, retriever: ContextRetriever | None = None, labeler: ModelRunner | None = None,
-        judge: LLMJudge | None = None) -> dict[str, int]:
+        cvr_drop_prob: float = 0.3, batch_size: int = 256, retriever: ContextRetriever | None = None,
+        labeler: ModelRunner | None = None, judge: LLMJudge | None = None) -> dict:
     retriever = retriever or ContextRetriever(s)
     builder = PromptBuilder(s)
     labeler = labeler or build_runner(s.models.labeler)
     judge = judge or LLMJudge(s, builder=builder)
     version = s.models.labeler.version or s.models.labeler.model
 
-    rows = sample_rows(iter_parquet(input_path), limit, seed)
+    rows = sample_balanced(iter_parquet(input_path), limit, s.frequency, seed)
+    rnd = random.Random(seed)
     splits: dict[str, list[dict]] = {"train": [], "eval": [], "eval_no_cvr": [], "rejected": []}
     for chunk in tqdm(list(batched(rows, batch_size))):
         ctxs = retriever.get_batch([r["query"] for r in chunk], [r.get("cvr_titles") for r in chunk])
@@ -101,14 +144,16 @@ def run(s: Settings, input_path: str, out_dir: str, limit: int = 1000, eval_rati
                 })
                 continue
             split = _split(ctx.query_norm, eval_ratio)
-            meta = {"has_cvr": bool(ctx.cvr_titles), "labeler": version}
-            splits[split].append(make_example(builder, ctx, answer, meta=meta).model_dump(mode="json"))
+            head = s.frequency.is_head(chunk[i]["freq"])
+            drop = split == "train" and head and rnd.random() < cvr_drop_prob
+            meta = {"cvr": cvr_status(ctx, drop), "head": head, "soc": soc(chunk[i]), "labeler": version}
+            ex = make_example(builder, ctx.without_cvr() if drop else ctx, answer, meta=meta)
+            splits[split].append(ex.model_dump(mode="json"))
             if split == "eval":
-                ex = make_example(builder, ctx.without_cvr(), answer, meta={**meta, "has_cvr": False})
+                ex = make_example(builder, ctx.without_cvr(), answer, meta={**meta, "cvr": cvr_status(ctx, True)})
                 splits["eval_no_cvr"].append(ex.model_dump(mode="json"))
 
-    rnd = random.Random(seed)
-    counts = {"sampled": len(rows)}
+    counts = {"sampled": len(rows), **train_counts(splits["train"])}
     for name, out_rows in splits.items():
         rnd.shuffle(out_rows)
         counts[name] = write_jsonl(f"{out_dir}/{name}.jsonl", out_rows)
