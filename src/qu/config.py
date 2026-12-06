@@ -42,7 +42,7 @@ class RetrievalCfg(BaseModel):
 
 
 class FrequencyCfg(BaseModel):
-    head_min_freq: int = 100       # searched at least this often = high-frequency (head), else low-frequency (tail)
+    head_min_freq: int = 200      # searched at least this often = high-frequency (head), else low-frequency (tail)
 
     def is_head(self, freq: int) -> bool:
         return freq >= self.head_min_freq

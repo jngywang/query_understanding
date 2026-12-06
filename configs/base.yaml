@@ -22,7 +22,7 @@ retrieval:
 
 # High- vs low-frequency queries. Training sets are half / half; only high-frequency queries go into the cache.
 frequency:
-  head_min_freq: 100               # TODO(business): set from the real search-volume distribution
+  head_min_freq: 200               # TODO(business): set from the real search-volume distribution
 
 prompts:
   dir: "configs/prompts"
