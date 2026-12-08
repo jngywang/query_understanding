@@ -1,9 +1,8 @@
-"""Taxonomy jsonl -> OpenSearch (embedding kNN). Flat: one doc per title, `_id` = title_id (re-ingest overwrites).
+"""Taxonomy jsonl -> OpenSearch (BM25 + embedding kNN). Flat: one doc per title, `_id` = title_id (re-ingest overwrites).
 
 Input jsonl (`qu data onet-taxonomy` writes it from O*NET):
-  {"title_id": "29-1141.00", "title": "Registered Nurses", "aliases": ["Staff Nurse", "RN"],
-   "category": "Healthcare Practitioners and Technical"}
-Only `title` is embedded; aliases are stored as one " | "-joined keyword.
+  {"title_id": "29-1141.00", "title": "Registered Nurses", "aliases": ["Staff Nurse", "RN"]}
+Only `title` is embedded; aliases are stored as one " | "-joined text field, searched by BM25 together with `title`.
 """
 
 from __future__ import annotations

@@ -11,7 +11,7 @@ from qu.config import get_settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 app = typer.Typer(no_args_is_help=True, add_completion=False)
-infra_app = typer.Typer(help="IaC for storage (DynamoDB tables, OpenSearch kNN index)")
+infra_app = typer.Typer(help="IaC for storage (DynamoDB tables, OpenSearch RRF pipeline + hybrid index)")
 ingest_app = typer.Typer(help="Load data: taxonomy -> OpenSearch")
 data_app = typer.Typer(help="Build training data")
 train_app = typer.Typer(help="Training (CUDA GPU)")
@@ -24,14 +24,14 @@ app.add_typer(train_app, name="train")
 # ---------- 1. infra ----------
 @infra_app.command("up")
 def infra_up(recreate_index: bool = False):
-    from qu.infra import bootstrap
-    bootstrap.up(get_settings(), recreate_index=recreate_index)
+    from qu import infra
+    infra.up(get_settings(), recreate_index=recreate_index)
 
 
 @infra_app.command("down")
 def infra_down():
-    from qu.infra import bootstrap
-    bootstrap.down(get_settings())
+    from qu import infra
+    infra.down(get_settings())
 
 
 # ---------- 2. ingest ----------
@@ -98,13 +98,13 @@ def train_merge(config: str = "configs/teacher.yaml"):
     typer.echo(merge_lora(t.base_model, t.final_dir, t.merged_dir))
 
 
-# ---------- 5. teacher batch generation -> cache + student raw data ----------
+# ---------- 5. teacher offline batch inference -> cache + student raw data ----------
 @app.command("generate")
 def generate(input: str, out: str = "data/student/teacher_outputs.jsonl", batch_size: int = 256,
              write_cache: bool = True):
     """teacher (models.teacher) over the queries-with-CVR parquet -> DynamoDB cache (high-frequency only) + student raw data"""
-    from qu.generation import teacher_generate
-    n = teacher_generate.run(get_settings(), input, out, batch_size, write_cache)
+    from qu.inference import batch_teacher
+    n = batch_teacher.run(get_settings(), input, out, batch_size, write_cache)
     typer.echo(f"generated: {n}")
 
 
@@ -131,9 +131,9 @@ def query(q: str, no_model: bool = False):
 
 @app.command("context")
 def context(q: str):
-    """Debug context retrieval (taxonomy kNN, no CVR as on a production cache miss) and the rendered prompt"""
+    """Debug context retrieval (taxonomy hybrid BM25 + kNN, no CVR as on a production cache miss) and the rendered prompt"""
     from qu.context import ContextRetriever
-    from qu.prompts import PromptBuilder
+    from qu.prompt import PromptBuilder
     s = get_settings()
     ctx = ContextRetriever(s).get(q)
     typer.echo(ctx.model_dump_json(indent=2))

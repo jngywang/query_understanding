@@ -12,7 +12,7 @@ Query understanding for job search: four tasks, done together in one model call 
 Every task uses the same context, fetched once per query and rendered into the prompt:
 
 - **Top-CVR occupations** (up to 3): historical top-converting O*NET occupations for the same query, with their number of applies (offline only: carried on each row of the input parquet).
-- **The query's own occupation**: the nearest O*NET occupation in the taxonomy (OpenSearch embedding kNN).
+- **The query's own occupation**: the top O*NET occupation in the taxonomy (OpenSearch hybrid search: BM25 + EmbeddingGemma kNN, fused with RRF).
 
 They tell the model which spelling is a real title, where a title span ends, what counts as a title, and which titles to rewrite into.
 In production a cache miss has no CVR, so the context is taxonomy-only.
@@ -40,7 +40,7 @@ How it is exposed (service / RPC) and how it maps to search-engine queries are l
 
 ```
            ┌──────────── context (fetched once per query, rendered into the prompt) ───────────────┐
- query ──▶ │ normalize ─▶ top CVR (carried on the input row)   +   OpenSearch taxonomy (kNN)       │
+ query ──▶ │ normalize ─▶ top CVR (carried on the input row)   +   OpenSearch taxonomy (BM25+kNN)  │
            └────────────────────────────────────────────────────────────────────────────────────────┘
 ① Storage    qu data onet-taxonomy (O*NET → flat taxonomy) ─▶ qu ingest taxonomy ;  qu data engagement-csv-to-parquet (local stand-in for the Spark engagement export)
 ② Teacher    query+CVR parquet ─▶ qu data teacher (sample ─▶ labeler LLM ─▶ LLM-as-judge) ─▶ qu train teacher (Llama3-8B-Instruct, QLoRA) ─▶ merge ─▶ eval

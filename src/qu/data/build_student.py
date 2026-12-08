@@ -1,6 +1,6 @@
 """Teacher outputs -> student training data (prompt / completion jsonl).
 
-Input: the jsonl written by generation/teacher_generate.py, one row per line:
+Input: the jsonl written by inference/batch_teacher.py, one row per line:
   {"freq": int, "onet_code": str, "ctx": QueryContext, "result": QUResult, "raw": str}
 The label is the teacher's post-guardrail output re-serialized to TypeScript-style calls, so the student
 learns the filtered expansions.
@@ -28,9 +28,9 @@ from pathlib import Path
 from qu.common.io import batched, read_jsonl, write_jsonl
 from qu.config import Settings
 from qu.data.build_teacher import _split, cvr_status, make_example, sample_balanced, soc, train_counts
-from qu.judge import LLMJudge
-from qu.output.parser import to_ts
-from qu.prompts import PromptBuilder
+from qu.data.judge import LLMJudge
+from qu.inference.parser import to_ts
+from qu.prompt import PromptBuilder
 from qu.schemas import QueryContext, QUResult
 
 

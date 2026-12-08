@@ -1,6 +1,6 @@
 """Result cache: Redis (hot, L1) -> DynamoDB query_cache (full, L2).
 
-- Writer: generation/teacher_generate.py (8B teacher batch results, after guardrail)
+- Writer: inference/batch_teacher.py (8B teacher batch results, after guardrail)
 - Reader: inference/service.py (production checks the cache first)
 """
 

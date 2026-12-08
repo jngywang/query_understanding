@@ -14,7 +14,7 @@ services:
     volumes: ["redis-data:/data"]
 
   opensearch:
-    image: opensearchproject/opensearch:2.17.1
+    image: opensearchproject/opensearch:2.19.1
     environment:
       - discovery.type=single-node
       - DISABLE_SECURITY_PLUGIN=true          # security plugin disabled: local use only
@@ -27,7 +27,7 @@ services:
     volumes: ["opensearch-data:/usr/share/opensearch/data"]
 
   opensearch-dashboards:
-    image: opensearchproject/opensearch-dashboards:2.17.1
+    image: opensearchproject/opensearch-dashboards:2.19.1
     environment:
       - OPENSEARCH_HOSTS=["http://opensearch:9200"]
       - DISABLE_SECURITY_DASHBOARDS_PLUGIN=true

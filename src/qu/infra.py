@@ -1,7 +1,8 @@
-"""IaC applier: reads the declarative definitions in infra/schemas/* and idempotently creates DynamoDB tables and the OpenSearch (kNN) index.
+"""IaC applier: reads the declarative definitions in infra/schemas/* and idempotently creates DynamoDB tables, the OpenSearch RRF search pipeline and the (BM25 + kNN) index.
 
 Environment-agnostic: talks to whatever `storage.backend` points at (locally: dynamodb-local + docker opensearch).
-`qu infra up`. Existing tables / indices are only checked, never modified.
+`qu infra up` / `qu infra down`. Existing tables / indices are only checked, never modified (the search pipeline is
+overwritten, so its settings follow the config).
 """
 
 from __future__ import annotations
@@ -59,7 +60,16 @@ def ensure_dynamodb_tables(s: Settings) -> list[str]:
 def ensure_opensearch(s: Settings, recreate: bool = False) -> None:
     os_ = opensearch_client(s)
     idx = s.storage.taxonomy_index
-    body = _render(SCHEMA_DIR / "opensearch_taxonomy_index.json", EMBEDDING_DIM=s.embedding.dim)
+    pipeline = s.storage.taxonomy_search_pipeline
+    # The RRF search pipeline is the index's default, so plain search / msearch on it fuse BM25 + kNN.
+    # PUT overwrites, so rank_constant changes apply on the next `infra up` without touching the index.
+    os_.transport.perform_request(
+        "PUT", f"/_search/pipeline/{pipeline}",
+        body=_render(SCHEMA_DIR / "opensearch_taxonomy_rrf_pipeline.json",
+                     RRF_RANK_CONSTANT=s.retrieval.rrf_rank_constant))
+    log.info("put opensearch search pipeline: %s", pipeline)
+    body = _render(SCHEMA_DIR / "opensearch_taxonomy_index.json", EMBEDDING_DIM=s.embedding.dim,
+                   SEARCH_PIPELINE=pipeline)
     if recreate and os_.indices.exists(index=idx):
         os_.indices.delete(index=idx)
     if not os_.indices.exists(index=idx):

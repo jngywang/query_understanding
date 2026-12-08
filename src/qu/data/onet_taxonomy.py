@@ -2,14 +2,13 @@
 
 Source: the O*NET database, text version (https://www.onetcenter.org/database.html, release 31.0 at time of writing),
 extracted into one folder. Two files are read, columns located by header name:
-  Occupation Data.txt              O*NET-SOC Code, Title, ...          one row per occupation (~1000)
+  onet310.txt              O*NET-SOC Code, Title, ...          one row per occupation (~1000)
   Sample of Reported Titles.txt    O*NET-SOC Code, Reported Job Title  titles workers actually use -> aliases
 Tab-separated; a .csv export of the same files is accepted too.
 
 Output, one doc per occupation (flat: no parent / level):
-  {"title_id": "29-1141.00", "title": "Registered Nurses", "aliases": ["Staff Nurse", ...],
-   "category": "Healthcare Practitioners and Technical"}
-category = the SOC major group, from the first two digits of the code.
+  {"title_id": "29-1141.00", "title": "Registered Nurses", "aliases": ["Staff Nurse", ...]}
+The SOC major group is not stored: it is the first two digits of `title_id` (see soc_major_group).
 """
 
 from __future__ import annotations
@@ -20,34 +19,12 @@ from pathlib import Path
 from qu.common.io import write_jsonl
 
 CODE, TITLE, REPORTED = "O*NET-SOC Code", "Title", "Reported Job Title"
-OCCUPATIONS, REPORTED_TITLES = "Occupation Data", "Sample of Reported Titles"
+OCCUPATIONS, REPORTED_TITLES = "onet310", "Sample of Reported Titles"
 
-# SOC 2018 major groups (O*NET-SOC 2019 uses the same 23)
-SOC_MAJOR_GROUPS = {
-    "11": "Management",
-    "13": "Business and Financial Operations",
-    "15": "Computer and Mathematical",
-    "17": "Architecture and Engineering",
-    "19": "Life, Physical, and Social Science",
-    "21": "Community and Social Service",
-    "23": "Legal",
-    "25": "Educational Instruction and Library",
-    "27": "Arts, Design, Entertainment, Sports, and Media",
-    "29": "Healthcare Practitioners and Technical",
-    "31": "Healthcare Support",
-    "33": "Protective Service",
-    "35": "Food Preparation and Serving Related",
-    "37": "Building and Grounds Cleaning and Maintenance",
-    "39": "Personal Care and Service",
-    "41": "Sales and Related",
-    "43": "Office and Administrative Support",
-    "45": "Farming, Fishing, and Forestry",
-    "47": "Construction and Extraction",
-    "49": "Installation, Maintenance, and Repair",
-    "51": "Production",
-    "53": "Transportation and Material Moving",
-    "55": "Military Specific",
-}
+# The 23 SOC 2018 major groups (O*NET-SOC 2019 uses the same), as the first two digits of an O*NET code.
+# A tuple, not a set: build_teacher iterates it, and a fixed order keeps sampling reproducible.
+SOC_MAJOR_GROUPS = ("11", "13", "15", "17", "19", "21", "23", "25", "27", "29", "31", "33",
+                    "35", "37", "39", "41", "43", "45", "47", "49", "51", "53", "55")
 
 
 def _read(onet_dir: Path, name: str) -> list[dict]:
@@ -64,11 +41,11 @@ def _col(rows: list[dict], col: str, name: str) -> None:
         raise ValueError(f"{name}: no column {col!r}; columns are {list(rows[0])}")
 
 
-def category(code: str) -> str:
-    try:
-        return SOC_MAJOR_GROUPS[code[:2]]
-    except KeyError:
-        raise ValueError(f"unknown SOC major group in O*NET-SOC code {code!r}") from None
+def soc_major_group(code: str) -> str:
+    """First two digits of an O*NET code; raises if they are not one of the 23 SOC major groups."""
+    if code[:2] not in SOC_MAJOR_GROUPS:
+        raise ValueError(f"unknown SOC major group in O*NET-SOC code {code!r}")
+    return code[:2]
 
 
 def run(onet_dir: str, out_path: str) -> dict[str, int]:
@@ -81,7 +58,8 @@ def run(onet_dir: str, out_path: str) -> dict[str, int]:
     docs: dict[str, dict] = {}
     for r in occ:
         code, title = r[CODE].strip(), r[TITLE].strip()
-        docs[code] = {"title_id": code, "title": title, "aliases": [], "category": category(code)}
+        soc_major_group(code)  # raises on an unknown SOC major group
+        docs[code] = {"title_id": code, "title": title, "aliases": []}
     for r in rep:
         doc = docs.get(r[CODE].strip())
         alias = r[REPORTED].strip()

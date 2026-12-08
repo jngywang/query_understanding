@@ -3,15 +3,15 @@
     "index": {
       "knn": true,
       "number_of_shards": 1,
-      "number_of_replicas": 0
+      "number_of_replicas": 0,
+      "search.default_pipeline": "${SEARCH_PIPELINE}"
     }
   },
   "mappings": {
     "properties": {
       "title_id":  { "type": "keyword" },
-      "title":     { "type": "keyword" },
-      "aliases":   { "type": "keyword" },
-      "category":  { "type": "keyword" },
+      "title":     { "type": "text", "fields": { "raw": { "type": "keyword" } } },
+      "aliases":   { "type": "text" },
       "embedding": {
         "type": "knn_vector",
         "dimension": "${EMBEDDING_DIM}",

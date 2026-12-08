@@ -1,0 +1,13 @@
+{
+  "description": "Taxonomy hybrid search: fuse BM25 and embedding kNN rankings with reciprocal rank fusion",
+  "phase_results_processors": [
+    {
+      "score-ranker-processor": {
+        "combination": {
+          "technique": "rrf",
+          "rank_constant": "${RRF_RANK_CONSTANT}"
+        }
+      }
+    }
+  ]
+}

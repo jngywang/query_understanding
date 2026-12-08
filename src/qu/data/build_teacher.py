@@ -34,12 +34,12 @@ from qu.common.io import batched, iter_parquet, write_jsonl
 from qu.common.normalize import normalize_query
 from qu.config import FrequencyCfg, Settings
 from qu.context import ContextRetriever
+from qu.data.judge import LLMJudge
 from qu.data.onet_taxonomy import SOC_MAJOR_GROUPS
 from qu.inference.model_runner import ModelRunner, build_runner
+from qu.inference.parser import to_ts
 from qu.inference.pipeline import run_contexts
-from qu.judge import LLMJudge
-from qu.output.parser import to_ts
-from qu.prompts import PromptBuilder
+from qu.prompt import PromptBuilder
 from qu.schemas import ChatMessage, QueryContext, QUOutput, SFTExample
 
 log = logging.getLogger(__name__)

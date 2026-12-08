@@ -13,10 +13,10 @@ from qu.common.normalize import normalize_query
 from qu.config import Settings
 from qu.context import ContextRetriever
 from qu.embedding import Encoder
+from qu.inference.guardrail import Guardrail
 from qu.inference.model_runner import build_runner
 from qu.inference.pipeline import run_contexts
-from qu.output.guardrail import Guardrail
-from qu.prompts import PromptBuilder
+from qu.prompt import PromptBuilder
 from qu.schemas import QUResult
 from qu.storage import CacheStore
 

@@ -6,9 +6,9 @@ from qu.common.io import read_jsonl
 from qu.common.normalize import normalize_query
 from qu.config import GuardrailCfg, get_settings
 from qu.eval.metrics import qu_metrics
-from qu.output.guardrail import Guardrail
-from qu.output.parser import parse_output, to_ts
-from qu.prompts import PromptBuilder
+from qu.inference.guardrail import Guardrail
+from qu.inference.parser import parse_output, to_ts
+from qu.prompt import PromptBuilder
 from qu.schemas import CvrTitle, QueryContext, QUOutput, TaxonomyTitle
 
 EXAMPLE = ('title("nurse");\n'
@@ -111,6 +111,37 @@ def test_local_backend_refuses_missing_endpoint():
         clients.dynamodb_client(s)
 
 
+def test_taxonomy_hybrid_query_fetches_candidates_and_keeps_top_k():
+    from qu.storage.taxonomy_store import TaxonomyStore
+
+    store = TaxonomyStore.__new__(TaxonomyStore)   # no OpenSearch / encoder needed for the body
+    store.s = get_settings()
+    n = store._n(1)
+    assert n == store.s.retrieval.hybrid_candidates
+    body = store._hybrid_body("night shift rn", [0.1, 0.2], n)
+    bm25, knn = body["query"]["hybrid"]["queries"]
+    assert bm25["multi_match"]["query"] == "night shift rn"
+    assert knn["knn"]["embedding"] == {"vector": [0.1, 0.2], "k": n}
+    assert body["size"] == n
+    hits = [{"_source": {"title_id": f"T{i}", "title": f"t{i}"}, "_score": 1 / (60 + i)} for i in range(1, 4)]
+    assert [t.title_id for t in TaxonomyStore._parse({"hits": {"hits": hits}}, 1)] == ["T1"]
+
+
+def test_opensearch_schemas_render():
+    from qu.infra import SCHEMA_DIR, _render
+
+    s = get_settings()
+    idx = _render(SCHEMA_DIR / "opensearch_taxonomy_index.json", EMBEDDING_DIM=s.embedding.dim,
+                  SEARCH_PIPELINE=s.storage.taxonomy_search_pipeline)
+    assert idx["settings"]["index"]["search.default_pipeline"] == s.storage.taxonomy_search_pipeline
+    assert idx["mappings"]["properties"]["embedding"]["dimension"] == s.embedding.dim
+    assert idx["mappings"]["properties"]["title"]["type"] == "text"   # BM25 needs analyzed text
+    pipe = _render(SCHEMA_DIR / "opensearch_taxonomy_rrf_pipeline.json",
+                   RRF_RANK_CONSTANT=s.retrieval.rrf_rank_constant)
+    ranker = pipe["phase_results_processors"][0]["score-ranker-processor"]["combination"]
+    assert ranker == {"technique": "rrf", "rank_constant": s.retrieval.rrf_rank_constant}
+
+
 def test_unknown_backend_is_reported():
     from qu.storage import clients
 
@@ -122,7 +153,7 @@ def test_unknown_backend_is_reported():
 
 def test_select_cvr_sorts_truncates():
     from qu.config import RetrievalCfg
-    from qu.context.retriever import select_cvr
+    from qu.context import select_cvr
 
     raw = [{"title": f"t{i}", "applies": n} for i, n in enumerate([10, 50, 1, 30])]
     assert [t.title for t in select_cvr(raw, RetrievalCfg(top_cvr_k=2))] == ["t1", "t3"]
@@ -177,11 +208,11 @@ def test_engagement_csv_rejects_bad_rows(tmp_path):
 def test_onet_taxonomy_flat(tmp_path):
     from qu.data import onet_taxonomy
 
-    (tmp_path / "Occupation Data.txt").write_text(
+    (tmp_path / f"{onet_taxonomy.OCCUPATIONS}.txt").write_text(
         "O*NET-SOC Code\tTitle\tDescription\n"
         "29-1141.00\tRegistered Nurses\tx\n"
         "15-2051.00\tData Scientists\tx\n")
-    (tmp_path / "Sample of Reported Titles.txt").write_text(
+    (tmp_path / f"{onet_taxonomy.REPORTED_TITLES}.txt").write_text(
         "O*NET-SOC Code\tReported Job Title\tShown in My Next Move\n"
         "29-1141.00\tStaff Nurse\tY\n"
         "29-1141.00\tstaff nurse\tN\n"
@@ -190,11 +221,11 @@ def test_onet_taxonomy_flat(tmp_path):
     out = tmp_path / "tax.jsonl"
     assert onet_taxonomy.run(str(tmp_path), str(out)) == {"occupations": 2, "with_aliases": 1}
     docs = {d["title_id"]: d for d in read_jsonl(out)}
-    assert docs["29-1141.00"] == {"title_id": "29-1141.00", "title": "Registered Nurses", "aliases": ["Staff Nurse"],
-                                  "category": "Healthcare Practitioners and Technical"}
-    assert docs["15-2051.00"]["category"] == "Computer and Mathematical"
+    assert docs["29-1141.00"] == {"title_id": "29-1141.00", "title": "Registered Nurses", "aliases": ["Staff Nurse"]}
+    assert docs["15-2051.00"] == {"title_id": "15-2051.00", "title": "Data Scientists", "aliases": []}
+    assert onet_taxonomy.soc_major_group("29-1141.00") == "29"
     with pytest.raises(ValueError, match="major group"):
-        onet_taxonomy.category("98-0000.00")
+        onet_taxonomy.soc_major_group("98-0000.00")
 
 
 # ---------------- model runners / LLM-as-judge / teacher + student data (no network: fake OpenAI client) ----------------
@@ -250,7 +281,7 @@ def test_openai_runner_keeps_order_and_survives_failures():
 
 
 def test_parse_verdict():
-    from qu.judge import parse_verdict
+    from qu.data.judge import parse_verdict
 
     ok = '{"title_ok": true, "expansions_ok": true, "salary_ok": true, "location_ok": true, "other_ok": true, "passed": true, "reason": ""}'
     assert parse_verdict(f"```json\n{ok}\n```").passed
@@ -262,7 +293,7 @@ def test_parse_verdict():
 
 
 def test_judge_sees_the_qu_prompt_and_answer(ctx):
-    from qu.judge import LLMJudge
+    from qu.data.judge import LLMJudge
 
     seen = []
 
@@ -301,7 +332,7 @@ def test_sample_balanced():
 
 class _FakeRetriever:
     def get_batch(self, queries, cvr_titles=None):
-        from qu.context.retriever import select_cvr
+        from qu.context import select_cvr
 
         s = get_settings()
         return [QueryContext(query=q, query_norm=normalize_query(q), cvr_titles=select_cvr(c, s.retrieval),
@@ -315,7 +346,7 @@ _FAIL = '{"title_ok": false, "expansions_ok": true, "salary_ok": true, "location
 
 def test_build_teacher_labels_judges_and_splits(tmp_path):
     from qu.data import build_teacher, engagement_csv_to_parquet
-    from qu.judge import LLMJudge
+    from qu.data.judge import LLMJudge
 
     queries = [f"nurse {i}" for i in range(40)] + ["astronaut", "gibberish"]
     _write_engagement_csv(tmp_path / "engagement.csv", [(q, 500 if i % 2 else 5, 1)
@@ -347,7 +378,7 @@ def test_build_teacher_labels_judges_and_splits(tmp_path):
 def test_build_student_judge_filters(tmp_path):
     from qu.common.io import write_jsonl
     from qu.data import build_student
-    from qu.judge import LLMJudge
+    from qu.data.judge import LLMJudge
     from qu.schemas import QUResult
 
     def row(q, title, freq):
@@ -383,7 +414,7 @@ def test_sample_balanced_cvr_only_fills_low_frequency():
 
 def test_generate_caches_only_high_frequency(tmp_path, monkeypatch):
     from qu.data import engagement_csv_to_parquet
-    from qu.generation import teacher_generate as g
+    from qu.inference import batch_teacher as g
 
     cached = []
 

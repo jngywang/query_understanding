@@ -22,7 +22,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from qu.common.normalize import normalize_query
-from qu.data.onet_taxonomy import category
+from qu.data.onet_taxonomy import soc_major_group
 
 N_CVR = 3
 COLUMNS = ("query", "freq", "onet_code", "onet", *(f"{c}{i}" for i in range(1, N_CVR + 1) for c in ("cvr", "applies")))
@@ -35,7 +35,7 @@ SCHEMA = pa.schema([("query", pa.string()), ("query_norm", pa.string()), ("freq"
 def _parse(row: dict, line: int) -> dict:
     row = {k: (row[k] or "").strip() for k in COLUMNS}
     try:
-        category(row["onet_code"])  # raises on an unknown SOC group
+        soc_major_group(row["onet_code"])  # raises on an unknown SOC major group
         freq = int(row["freq"])
         applies = {row[f"cvr{i}"]: int(row[f"applies{i}"]) for i in range(1, N_CVR + 1) if row[f"cvr{i}"]}
     except ValueError as e:

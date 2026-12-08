@@ -29,7 +29,7 @@ up:
 down:
     docker compose down
 
-# IaC: create tables / kNN index (idempotent)
+# IaC: create tables / RRF search pipeline / hybrid (BM25 + kNN) index (idempotent)
 infra:
     {{run}} qu infra up
 infra-down:
@@ -44,11 +44,12 @@ onet:
     curl -fSL -o "$tmp/onet.zip" "https://www.onetcenter.org/dl_files/database/db_{{onet_version}}_text.zip"
     mkdir -p "{{onet_dir}}"
     unzip -o -j "$tmp/onet.zip" "*/Occupation Data.txt" "*/Sample of Reported Titles.txt" -d "{{onet_dir}}"
+    mv "{{onet_dir}}/Occupation Data.txt" "{{onet_dir}}/onet310.txt"
     echo "O*NET {{onet_version}} -> {{onet_dir}}"; ls -l "{{onet_dir}}"
 
 # O*NET files in onet_dir -> flat taxonomy jsonl
 taxonomy:
-    {{run}} qu data onet-taxonomy {{onet_dir}} --out {{taxonomy_file}}
+    {{run}} qu data onet-taxonomy --onet-dir {{onet_dir}} --out {{taxonomy_file}}
 
 # load the taxonomy into OpenSearch (embeds each title)
 seed:

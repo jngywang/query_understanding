@@ -1,4 +1,4 @@
-"""Client factories used by stores and bootstrap. Environment-agnostic: they delegate to the backend module named
+"""Client factories used by stores and infra. Environment-agnostic: they delegate to the backend module named
 by `storage.backend` (qu/storage/backends/<name>.py), which holds all endpoint / credential / auth details."""
 
 from __future__ import annotations

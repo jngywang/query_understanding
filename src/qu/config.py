@@ -23,6 +23,7 @@ class StorageCfg(BaseModel):
     redis_ttl_seconds: int = 86400
     opensearch_url: str
     taxonomy_index: str
+    taxonomy_search_pipeline: str      # RRF search pipeline, the taxonomy index's default
 
     def table(self, name: str) -> str:
         return f"{self.table_prefix}{name}"
@@ -31,7 +32,8 @@ class StorageCfg(BaseModel):
 class EmbeddingCfg(BaseModel):
     model_name: str
     dim: int
-    query_instruction: str = ""
+    query_instruction: str = ""        # prefix for queries
+    doc_instruction: str = ""          # prefix for taxonomy titles and guardrail texts
     device: str = "cpu"
     batch_size: int = 64
 
@@ -39,6 +41,8 @@ class EmbeddingCfg(BaseModel):
 class RetrievalCfg(BaseModel):
     top_cvr_k: int = 3
     taxonomy_k: int = 1
+    hybrid_candidates: int = 20       # titles each of BM25 / kNN contributes to RRF; the top taxonomy_k are kept
+    rrf_rank_constant: int = 60       # RRF score = sum of 1 / (rank_constant + rank)
 
 
 class FrequencyCfg(BaseModel):

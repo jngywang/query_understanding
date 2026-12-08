@@ -16,7 +16,7 @@ from qu.common.io import batched, read_jsonl
 from qu.config import get_settings
 from qu.eval.metrics import qu_metrics
 from qu.inference.model_runner import build_runner, resolve_model
-from qu.output.parser import parse_output
+from qu.inference.parser import parse_output
 from qu.schemas import SFTExample
 
 
@@ -38,7 +38,7 @@ def run(role: str, eval_file: str, model_path: str | None = None, batch_size: in
                  "raw": qu_metrics(preds, refs)}
     if guardrail:
         from qu.embedding import Encoder
-        from qu.output.guardrail import Guardrail
+        from qu.inference.guardrail import Guardrail
 
         out["guarded"] = qu_metrics(Guardrail(s.guardrail, Encoder(s.embedding)).apply(preds), refs)
     return out

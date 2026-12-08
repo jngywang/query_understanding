@@ -26,4 +26,4 @@ class Encoder:
         return self._encode([self.cfg.query_instruction + q for q in queries])
 
     def encode_docs(self, docs: list[str]) -> list[list[float]]:
-        return self._encode(docs)
+        return self._encode([self.cfg.doc_instruction + d for d in docs])

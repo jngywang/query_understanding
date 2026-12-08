@@ -6,10 +6,10 @@ so the expansion is generated already conditioned on the title segment.
 
 from __future__ import annotations
 
+from qu.inference.guardrail import Guardrail
 from qu.inference.model_runner import ModelRunner
-from qu.output.guardrail import Guardrail
-from qu.output.parser import parse_output
-from qu.prompts import PromptBuilder
+from qu.inference.parser import parse_output
+from qu.prompt import PromptBuilder
 from qu.schemas import QueryContext, QUResult
 
 

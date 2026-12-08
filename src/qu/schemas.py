@@ -21,7 +21,6 @@ class TaxonomyTitle(BaseModel):
     title_id: str
     title: str
     score: float = 0.0
-    category: str | None = None
 
 
 class QueryContext(BaseModel):

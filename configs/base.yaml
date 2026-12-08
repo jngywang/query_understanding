@@ -8,17 +8,23 @@ storage:
   # backend / table_prefix / dynamodb_endpoint / redis_url / opensearch_url: set per environment
   redis_ttl_seconds: 86400
   taxonomy_index: "qu_taxonomy"
+  taxonomy_search_pipeline: "qu_taxonomy_rrf"   # BM25 + kNN fused with RRF; needs OpenSearch >= 2.19
 
+# EmbeddingGemma (Gemma 3 based, 300M): gated on Hugging Face, accept the license and set HF_TOKEN.
+# Changing model or dim: `qu infra up --recreate-index`, then `just seed` again.
 embedding:
-  model_name: "BAAI/bge-small-en-v1.5"   # small model locally; production can switch to bge-base / e5 / an internal model
-  dim: 384
-  query_instruction: "Represent this job search query for retrieving similar job titles: "
+  model_name: "google/embeddinggemma-300m"
+  dim: 768
+  query_instruction: "task: search result | query: "   # EmbeddingGemma's retrieval prompts
+  doc_instruction: "title: none | text: "
   device: "cpu"
   batch_size: 64
 
 retrieval:
   top_cvr_k: 3                     # occupations people applied to after the query
-  taxonomy_k: 1                    # the query's own occupation (nearest in the taxonomy)
+  taxonomy_k: 1                    # the query's own occupation (top of the hybrid taxonomy search)
+  hybrid_candidates: 20            # titles each of BM25 / kNN contributes to RRF
+  rrf_rank_constant: 60            # applied to the search pipeline by `qu infra up`
 
 # High- vs low-frequency queries. Training sets are half / half; only high-frequency queries go into the cache.
 frequency:
@@ -32,7 +38,7 @@ prompts:
 # Guardrail after generation: drop each title_expansion whose embedding cosine similarity to its title is below threshold
 guardrail:
   enabled: true
-  threshold: 0.75                  # TODO(business): tune on labeled data; depends on the embedding model
+  threshold: 0.75                  # TODO(business): tuned for bge-small; retune for EmbeddingGemma on labeled data
 
 # Every model the system loads or calls at inference time. Each value lives in exactly one place:
 #   backend     inference engine, not the model: src/qu/inference/runners/<backend>.py

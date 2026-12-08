@@ -17,7 +17,7 @@ from pydantic import BaseModel, ValidationError
 
 from qu.config import PROJECT_ROOT, Settings
 from qu.inference.model_runner import ModelRunner, build_runner
-from qu.prompts import PromptBuilder
+from qu.prompt import PromptBuilder
 from qu.schemas import ChatMessage, QueryContext
 
 log = logging.getLogger(__name__)

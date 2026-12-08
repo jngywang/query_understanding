@@ -1,4 +1,4 @@
-"""Run the SFT'd 8B teacher over a large set of queries:
+"""Offline batch inference: run the SFT'd 8B teacher over a large set of queries (the online path is service.py):
   1) fetch CVR + taxonomy context for each query
   2) generate with vLLM (one prompt per query), parse, apply the guardrail
   3) write high-frequency queries to DynamoDB query_cache -- the production cache; having CVR or not does not matter
@@ -23,10 +23,10 @@ from qu.common.io import batched, iter_parquet
 from qu.config import Settings
 from qu.context import ContextRetriever
 from qu.embedding import Encoder
+from qu.inference.guardrail import Guardrail
 from qu.inference.model_runner import build_runner
 from qu.inference.pipeline import run_contexts
-from qu.output.guardrail import Guardrail
-from qu.prompts import PromptBuilder
+from qu.prompt import PromptBuilder
 from qu.storage import CacheStore
 
 log = logging.getLogger(__name__)
