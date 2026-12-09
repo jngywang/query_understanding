@@ -29,8 +29,8 @@ location("Atlanta, GA");
 other("job");
 ```
 
-- **Guardrail** (after parsing; used in teacher generation, eval and production): each expansion is embedded and compared with its title;
-  expansions with cosine similarity below `guardrail.threshold` are dropped.
+- **Guardrail** (after parsing; used in teacher generation, eval and production): each expansion is embedded and compared with the query's own occupation
+  (the taxonomy O*NET title; not the model's title, which may be an abbreviation); expansions with cosine similarity below `guardrail.threshold` are dropped.
 
 Production entry: `QUService.understand(query)` (`inference/service.py`) returns a `QUResult` whose `output` is
 `{"titles": [{"title", "expansions"}], "salary": [...], "location": [...], "other": [...]}` (JSON via `model_dump`); `qu query "<q>"` prints it.
@@ -71,5 +71,5 @@ qu
 - **High- and low-frequency queries** (`frequency.head_min_freq`): teacher and student training sets are half / half, with the same quota for each SOC major group (first two digits of the `onet` code). `qu generate` runs on all queries but caches only the high-frequency ones, whether or not they have CVR.
 - **Cold start**: the prompt shows one example with CVR (use it) and one without (rely on own knowledge). Part of the teacher's high-frequency train queries get their CVR removed from the input on purpose (`cvr_drop_prob`); low-frequency ones are used as they are.
 - **Student inputs match production**: on a cache miss production only queries OpenSearch, so the student's input never has CVR. The label is what the teacher wrote seeing the CVR. Queries without CVR are only used to fill up the low-frequency half.
-- **Guardrail on expansions**: `inference/guardrail.py` drops expansions whose embedding similarity to their title is below the threshold; applied to teacher results before caching (so distillation labels are filtered too) and to student results online.
+- **Guardrail on expansions**: `inference/guardrail.py` drops expansions whose embedding similarity to the query's taxonomy O*NET title is below the threshold; applied to teacher results before caching (so distillation labels are filtered too) and to student results online.
 - **Cache versioning**: both Redis keys and DynamoDB items carry `model_version`, so old cache entries stop matching once the teacher version changes.

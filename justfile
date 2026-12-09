@@ -36,14 +36,14 @@ infra-down:
     {{run}} qu infra down
 
 # newer release: just onet_version=31_1 onet   (version list: https://www.onetcenter.org/database.html)
-# download O*NET (text) -> onet_dir (gitignored), keeping the two files onet-taxonomy reads
+# download O*NET (text) -> onet_dir (gitignored), keeping the three files onet-taxonomy reads
 onet:
     #!/usr/bin/env bash
     set -euo pipefail
     tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
     curl -fSL -o "$tmp/onet.zip" "https://www.onetcenter.org/dl_files/database/db_{{onet_version}}_text.zip"
     mkdir -p "{{onet_dir}}"
-    unzip -o -j "$tmp/onet.zip" "*/Occupation Data.txt" "*/Sample of Reported Titles.txt" -d "{{onet_dir}}"
+    unzip -o -j "$tmp/onet.zip" "*/Occupation Data.txt" "*/Sample of Reported Titles.txt" "*/Alternate Titles.txt" -d "{{onet_dir}}"
     mv "{{onet_dir}}/Occupation Data.txt" "{{onet_dir}}/onet310.txt"
     echo "O*NET {{onet_version}} -> {{onet_dir}}"; ls -l "{{onet_dir}}"
 

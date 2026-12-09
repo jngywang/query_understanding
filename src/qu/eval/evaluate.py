@@ -40,5 +40,6 @@ def run(role: str, eval_file: str, model_path: str | None = None, batch_size: in
         from qu.embedding import Encoder
         from qu.inference.guardrail import Guardrail
 
-        out["guarded"] = qu_metrics(Guardrail(s.guardrail, Encoder(s.embedding)).apply(preds), refs)
+        tax = [e.meta["taxonomy_title"] for e in exs]   # the O*NET title retrieved when the example was built
+        out["guarded"] = qu_metrics(Guardrail(s.guardrail, Encoder(s.embedding)).apply(preds, tax), refs)
     return out

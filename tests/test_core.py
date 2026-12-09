@@ -64,7 +64,7 @@ def test_ts_roundtrip():
     assert parse_output(to_ts(o)) == o
 
 
-_VEC = {"nurse": [1.0, 0.0], "registered nurse": [0.9, 0.436], "astronaut": [0.0, 1.0]}
+_VEC = {"Registered Nurses": [1.0, 0.0], "registered nurse": [0.9, 0.436], "astronaut": [0.0, 1.0]}
 
 
 class _FakeEncoder:
@@ -72,12 +72,13 @@ class _FakeEncoder:
         return [_VEC[t] for t in texts]
 
 
-def test_guardrail_filters_low_similarity():
-    o = parse_output('title("nurse");\ntitle_expansion(["registered nurse", "astronaut"]);')
-    [g] = Guardrail(GuardrailCfg(threshold=0.75), _FakeEncoder()).apply([o])
+def test_guardrail_compares_expansions_with_taxonomy_title():
+    # title is an abbreviation; expansions are compared with the retrieved O*NET title, not with "rn"
+    o = parse_output('title("rn");\ntitle_expansion(["registered nurse", "astronaut"]);')
+    [g] = Guardrail(GuardrailCfg(threshold=0.75), _FakeEncoder()).apply([o], ["Registered Nurses"])
     assert g.titles[0].expansions == ["registered nurse"]
     assert o.titles[0].expansions == ["registered nurse", "astronaut"]  # input untouched
-    [off] = Guardrail(GuardrailCfg(enabled=False), _FakeEncoder()).apply([o])
+    [off] = Guardrail(GuardrailCfg(enabled=False), _FakeEncoder()).apply([o], ["Registered Nurses"])
     assert off.titles[0].expansions == ["registered nurse", "astronaut"]
 
 
@@ -218,10 +219,15 @@ def test_onet_taxonomy_flat(tmp_path):
         "29-1141.00\tstaff nurse\tN\n"
         "29-1141.00\tRegistered Nurses\tN\n"
         "99-9999.00\tUnknown\tN\n")
+    (tmp_path / f"{onet_taxonomy.ALTERNATE_TITLES}.txt").write_text(
+        "O*NET-SOC Code\tTitle\tAlternate Title\tShort Title\tSource(s)\n"
+        "29-1141.00\tRegistered Nurses\tRegistered Nurse\tRN\t04\n"
+        "29-1141.00\tRegistered Nurses\tSTAFF NURSE\tn/a\t04\n")
     out = tmp_path / "tax.jsonl"
     assert onet_taxonomy.run(str(tmp_path), str(out)) == {"occupations": 2, "with_aliases": 1}
     docs = {d["title_id"]: d for d in read_jsonl(out)}
-    assert docs["29-1141.00"] == {"title_id": "29-1141.00", "title": "Registered Nurses", "aliases": ["Staff Nurse"]}
+    assert docs["29-1141.00"] == {"title_id": "29-1141.00", "title": "Registered Nurses",
+                                  "aliases": ["Staff Nurse", "Registered Nurse", "RN"]}
     assert docs["15-2051.00"] == {"title_id": "15-2051.00", "title": "Data Scientists", "aliases": []}
     assert onet_taxonomy.soc_major_group("29-1141.00") == "29"
     with pytest.raises(ValueError, match="major group"):
@@ -382,7 +388,8 @@ def test_build_student_judge_filters(tmp_path):
     from qu.schemas import QUResult
 
     def row(q, title, freq):
-        ctx = QueryContext(query=q, query_norm=q, cvr_titles=[CvrTitle(title="Registered Nurses", applies=7)])
+        ctx = QueryContext(query=q, query_norm=q, cvr_titles=[CvrTitle(title="Registered Nurses", applies=7)],
+                           taxonomy_titles=[TaxonomyTitle(title_id="29-1141.00", title="Registered Nurses")])
         out = parse_output(f'title("{title}");')
         return {"freq": freq, "onet_code": "29-1141.00", "ctx": ctx.model_dump(),
                 "result": QUResult(query=q, query_norm=q, output=out, model_version="t").model_dump()}

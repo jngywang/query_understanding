@@ -19,7 +19,7 @@ def run_contexts(runner: ModelRunner, builder: PromptBuilder, ctxs: list[QueryCo
     raws = runner.generate([builder.prompt(c) for c in ctxs])
     outs = [parse_output(r) for r in raws]
     if guardrail is not None:
-        outs = guardrail.apply(outs)
+        outs = guardrail.apply(outs, [c.taxonomy_titles[0].title for c in ctxs])
     results = [QUResult(query=c.query, query_norm=c.query_norm, output=o, model_version=model_version, source="model")
                for c, o in zip(ctxs, outs)]
     return results, raws

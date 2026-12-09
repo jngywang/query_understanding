@@ -1,7 +1,10 @@
-"""Guardrail: drop title_expansion entries that drifted too far from their title.
+"""Guardrail: drop title_expansion entries that drifted too far from the query's occupation.
 
-For each title, embed the title and each of its expansions with the shared encoder and keep only expansions whose
-cosine similarity to the title is >= guardrail.threshold. Runs after parsing and before results are cached / returned.
+Each query has one taxonomy O*NET title (top-1 of the BM25 + kNN retrieval on the whole query, the "own occupation"
+slot of the prompt). Every expansion of that query is embedded with the shared encoder and kept only if its cosine
+similarity to that O*NET title is >= guardrail.threshold. The reference is the O*NET title, not the model's title():
+the title may be an abbreviation (RN, SDR) that embeds poorly, while retrieval already resolved it via the aliases,
+and expansions are full titles. Runs after parsing and before results are cached / returned.
 """
 
 from __future__ import annotations
@@ -16,20 +19,21 @@ class Guardrail:
         self.cfg = cfg
         self.encoder = encoder
 
-    def apply(self, outputs: list[QUOutput]) -> list[QUOutput]:
+    def apply(self, outputs: list[QUOutput], taxonomy_titles: list[str]) -> list[QUOutput]:
+        """taxonomy_titles[i] is the O*NET title retrieved for the query of outputs[i]."""
         if not self.cfg.enabled:
             return outputs
-        texts = sorted({x for o in outputs for t in o.titles if t.expansions for x in (t.title, *t.expansions)})
+        texts = sorted({x for o, ref in zip(outputs, taxonomy_titles) for t in o.titles if t.expansions
+                        for x in (ref, *t.expansions)})
         if not texts:
             return outputs
         vec = dict(zip(texts, self.encoder.encode_docs(texts)))   # normalized -> dot product = cosine
         res = []
-        for o in outputs:
+        for o, ref in zip(outputs, taxonomy_titles):
             o = o.model_copy(deep=True)
             for t in o.titles:
-                tv = vec.get(t.title)
-                t.expansions = [e for e in t.expansions
-                                if tv is not None and _dot(tv, vec[e]) >= self.cfg.threshold]
+                if t.expansions:
+                    t.expansions = [e for e in t.expansions if _dot(vec[ref], vec[e]) >= self.cfg.threshold]
             res.append(o)
         return res
 

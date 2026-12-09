@@ -1,10 +1,12 @@
 """O*NET database -> flat taxonomy jsonl (the input of `qu ingest taxonomy`).
 
 Source: the O*NET database, text version (https://www.onetcenter.org/database.html, release 31.0 at time of writing),
-extracted into one folder. Two files are read, columns located by header name:
-  onet310.txt              O*NET-SOC Code, Title, ...          one row per occupation (~1000)
-  Sample of Reported Titles.txt    O*NET-SOC Code, Reported Job Title  titles workers actually use -> aliases
-Tab-separated; a .csv export of the same files is accepted too.
+extracted into one folder. Three files are read, columns located by header name:
+  onet310.txt                    O*NET-SOC Code, Title, ...                         one row per occupation (~1000)
+  Sample of Reported Titles.txt  O*NET-SOC Code, Reported Job Title                 ~10 titles workers use -> aliases
+  Alternate Titles.txt           O*NET-SOC Code, Alternate Title, Short Title, ...  many more titles + abbreviations
+                                                                                     (RN, LPN, ...) -> aliases
+Tab-separated; a .csv export of the same files is accepted too. Aliases are merged case-insensitively, in that order.
 
 Output, one doc per occupation (flat: no parent / level):
   {"title_id": "29-1141.00", "title": "Registered Nurses", "aliases": ["Staff Nurse", ...]}
@@ -19,7 +21,11 @@ from pathlib import Path
 from qu.common.io import write_jsonl
 
 CODE, TITLE, REPORTED = "O*NET-SOC Code", "Title", "Reported Job Title"
-OCCUPATIONS, REPORTED_TITLES = "onet310", "Sample of Reported Titles"
+ALTERNATE, SHORT = "Alternate Title", "Short Title"
+OCCUPATIONS, REPORTED_TITLES, ALTERNATE_TITLES = "onet310", "Sample of Reported Titles", "Alternate Titles"
+# alias source file -> its alias columns
+ALIAS_SOURCES = ((REPORTED_TITLES, (REPORTED,)), (ALTERNATE_TITLES, (ALTERNATE, SHORT)))
+_EMPTY = {"", "n/a"}  # Short Title is "n/a" when an alternate title has no abbreviation
 
 # The 23 SOC 2018 major groups (O*NET-SOC 2019 uses the same), as the first two digits of an O*NET code.
 # A tuple, not a set: build_teacher iterates it, and a fixed order keeps sampling reproducible.
@@ -50,24 +56,31 @@ def soc_major_group(code: str) -> str:
 
 def run(onet_dir: str, out_path: str) -> dict[str, int]:
     d = Path(onet_dir)
-    occ, rep = _read(d, OCCUPATIONS), _read(d, REPORTED_TITLES)
-    for rows, name, cols in ((occ, OCCUPATIONS, (CODE, TITLE)), (rep, REPORTED_TITLES, (CODE, REPORTED))):
-        for c in cols:
-            _col(rows, c, name)
+    occ = _read(d, OCCUPATIONS)
+    for c in (CODE, TITLE):
+        _col(occ, c, OCCUPATIONS)
 
     docs: dict[str, dict] = {}
+    seen: dict[str, set[str]] = {}  # code -> lowercased title + aliases, for dedup
     for r in occ:
         code, title = r[CODE].strip(), r[TITLE].strip()
         soc_major_group(code)  # raises on an unknown SOC major group
         docs[code] = {"title_id": code, "title": title, "aliases": []}
-    for r in rep:
-        doc = docs.get(r[CODE].strip())
-        alias = r[REPORTED].strip()
-        if doc is None or not alias:
-            continue
-        seen = {doc["title"].lower(), *(a.lower() for a in doc["aliases"])}
-        if alias.lower() not in seen:
-            doc["aliases"].append(alias)
+        seen[code] = {title.lower()}
+
+    for name, cols in ALIAS_SOURCES:
+        rows = _read(d, name)
+        for c in (CODE, *cols):
+            _col(rows, c, name)
+        for r in rows:
+            code = r[CODE].strip()
+            if code not in docs:
+                continue
+            for c in cols:
+                alias = r[c].strip()
+                if alias.lower() not in _EMPTY and alias.lower() not in seen[code]:
+                    seen[code].add(alias.lower())
+                    docs[code]["aliases"].append(alias)
 
     n = write_jsonl(out_path, list(docs.values()))
     return {"occupations": n, "with_aliases": sum(bool(x["aliases"]) for x in docs.values())}

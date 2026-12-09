@@ -53,7 +53,8 @@ def _split(qn: str, eval_ratio: float) -> str:
 def make_example(builder: PromptBuilder, ctx: QueryContext, completion: str, meta: dict | None = None) -> SFTExample:
     return SFTExample(id=ctx.query_norm, prompt=builder.prompt(ctx),
                       completion=[ChatMessage(role="assistant", content=completion)],
-                      meta={"query_norm": ctx.query_norm, **(meta or {})})
+                      meta={"query_norm": ctx.query_norm, "taxonomy_title": ctx.taxonomy_titles[0].title,
+                            **(meta or {})})
 
 
 def soc(row: dict) -> str:
